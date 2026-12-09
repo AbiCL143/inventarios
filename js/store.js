@@ -15,6 +15,10 @@ import { FIREBASE_CONFIG } from './firebase-config.js';
 const DB_NAME = 'suite-inventarios';
 const DB_VER = 1;
 export const SYNCED = ['ajustes', 'planes', 'conteos', 'ciclicos', 'capturas'];
+// Espacio compartido en la nube: todas las cuentas autorizadas en las reglas
+// de Firestore ven y editan los mismos planes, cíclicos y capturas.
+const ESPACIO = 'principal';
+const ruta = (col) => ['equipos', ESPACIO, col];
 
 let idb = null;
 const cache = {};            // col -> Map(id -> doc)
@@ -154,6 +158,8 @@ async function startCloud() {
     status.mode = user ? 'nube' : 'sin-sesion';
     emitStatus();
     if (!user) return;
+    status.error = '';
+    await migrar(user).catch(e => console.warn('migración', e));
     for (const col of SYNCED) unsubs.push(await listen(col));
     pushDirty();
   });
@@ -161,10 +167,10 @@ async function startCloud() {
 
 async function listen(col) {
   const { fs, db } = cloud;
-  const metaKey = `lastSrv:${cloud.uid}:${col}`;
+  const metaKey = `lastSrv:${ESPACIO}:${col}`;
   let lastSrv = (await getMeta(metaKey)) || 0;
   // margen de 2 min para no perder cambios por desfase de relojes
-  const q = fs.query(fs.collection(db, 'users', cloud.uid, col), fs.where('_srv', '>', fs.Timestamp.fromMillis(Math.max(0, lastSrv - 120000))));
+  const q = fs.query(fs.collection(db, ...ruta(col)), fs.where('_srv', '>', fs.Timestamp.fromMillis(Math.max(0, lastSrv - 120000))));
   return fs.onSnapshot(q, { includeMetadataChanges: false }, async (snap) => {
     const incoming = [];
     let maxSrv = lastSrv;
@@ -187,7 +193,32 @@ async function listen(col) {
     if (maxSrv > lastSrv) { lastSrv = maxSrv; setMeta(metaKey, lastSrv); }
     if (status.mode !== 'nube') { status.mode = 'nube'; }
     emitStatus();
-  }, (err) => { status.mode = 'error'; status.error = err.message; emitStatus(); console.error(err); });
+  }, (err) => { status.mode = 'error'; status.error = msgError(err); emitStatus(); console.error(err); });
+}
+
+function msgError(e) {
+  if (/permission|insufficient/i.test((e && (e.code || '')) + ' ' + (e && e.message || '')))
+    return `La cuenta ${status.user?.email || ''} no tiene permiso todavía. Hay que agregar ese correo en las reglas de Firestore (lista de correos autorizados).`;
+  return e && e.message || String(e);
+}
+
+// Una sola vez por cuenta y dispositivo: pasa al espacio compartido lo que había
+// en la carpeta personal anterior (users/{uid}) y lo guardado en este dispositivo.
+async function migrar(user) {
+  const key = `migrado:${ESPACIO}:${user.uid}`;
+  if (await getMeta(key)) return;
+  const { fs, db } = cloud;
+  for (const col of SYNCED) {
+    const byId = new Map();
+    try {
+      const snap = await fs.getDocs(fs.collection(db, 'users', user.uid, col));
+      snap.docs.forEach(d => { const x = d.data(); delete x._srv; x.id = d.id; byId.set(d.id, x); });
+    } catch (e) { /* sin carpeta anterior o sin permiso: no pasa nada */ }
+    cache[col].forEach((d, id) => { const o = byId.get(id); if (!o || (d._upd || 0) >= (o._upd || 0)) byId.set(id, d); });
+    const docs = [...byId.values()].map(d => ({ ...d, _dirty: true }));
+    if (docs.length) { await putLocalRaw(col, docs); emit(col, docs.map(d => d.id), true); }
+  }
+  await setMeta(key, 1);
 }
 
 let pushing = false;
@@ -207,7 +238,7 @@ async function pushDirty() {
         chunk.forEach(d => {
           inflight.set(col + '/' + d.id, d._upd);
           const { _dirty, ...clean } = d;
-          b.set(fs.doc(db, 'users', cloud.uid, col, d.id), { ...clean, _srv: fs.serverTimestamp() });
+          b.set(fs.doc(db, ...ruta(col), d.id), { ...clean, _srv: fs.serverTimestamp() });
         });
         // Con la caché persistente, el lote queda encolado aunque no haya internet.
         b.commit().then(async () => {
@@ -217,7 +248,7 @@ async function pushDirty() {
           emitStatus();
         }).catch(e => {
           chunk.forEach(d => inflight.delete(col + '/' + d.id));
-          status.error = e.message; emitStatus(); console.error(e);
+          status.error = msgError(e); emitStatus(); console.error(e);
         });
       }
     }

@@ -187,7 +187,7 @@ function syncDialog() {
     body = `<p>Sesión: <b>${h(st.user.name || '')}</b> (${h(st.user.email || '')})</p><p>${st.pending ? st.pending + ' cambio(s) pendientes de subir.' : 'Todo está sincronizado.'}</p>${st.error ? `<div class="msg err">${h(st.error)}</div>` : ''}`;
     return dialog('Sincronización', body, [{ label: 'Cerrar sesión', cls: 'danger', onClick: () => Store.signOut() }, { label: 'Cerrar', cls: 'pri' }]);
   }
-  body = `<p>Inicia sesión con tu cuenta de Google para guardar en la nube y ver lo mismo en tu celular y tu PC. Solo tu cuenta puede leer estos datos.</p>${st.error ? `<div class="msg err">${h(st.error)}</div>` : ''}`;
+  body = `<p>Inicia sesión con tu cuenta de Google para guardar en la nube y ver lo mismo en tu celular y tu PC. Solo las cuentas autorizadas pueden ver estos datos.</p>${st.error ? `<div class="msg err">${h(st.error)}</div>` : ''}`;
   return dialog('Sincronización', body, [{ label: 'Ahora no' }, { label: 'Iniciar sesión con Google', cls: 'pri', onClick: async () => { try { await Store.signIn(); } catch (e) { toast('No se pudo iniciar sesión: ' + e.message, 5000); return false; } } }]);
 }
 
