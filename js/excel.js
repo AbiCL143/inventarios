@@ -76,64 +76,63 @@ export async function readInventarioWorkbook(buffer) {
   return rows;
 }
 
+// Lee el archivo de existencias y lotes. Busca la hoja que tenga los encabezados
+// SKU / Producto / Lote (no importa en qué posición esté la hoja) y localiza por
+// nombre las columnas EXISTENCIA EN ALMACEN, EXISTENCIA OK y RECHAZADO/CADUCADO/DAÑADO
+// (las versiones en KG se ignoran). Estructura esperada por producto:
+//   renglón con el nombre del producto → renglones de lote → renglón TOTALES con el SKU.
+// Devuelve { lotes: { lote: [{sku, producto, almacen, ok, rech}] }, columnas, hoja }.
 export async function readExistenciasWorkbook(buffer) {
-  const wb = new ExcelJS.Workbook();
-  await wb.xlsx.load(buffer);
-  const ws = wb.worksheets[0];
-  const loteIndex = {};       // existencias OK (columna "EXISTENCIA OK")
-  const loteIndexMerma = {};  // columna "RECHAZADO/CADUCADO/DAÑADO", si el archivo la trae
-  let currentProducto = null;
-  let buf = [];
-  let headerSkipped = false;
-  let colMerma = null;    // índice de columna (1-based) de RECHAZADO/CADUCADO/DAÑADO, si existe
-  let colExistencia = 4;  // índice de columna (1-based) de la existencia OK (4 = formato antiguo sin columna de merma)
+  // Se usa SheetJS (más ligero que ExcelJS) porque este archivo es grande:
+  // primero se leen solo 6 renglones de cada hoja para encontrar la correcta,
+  // y luego se lee completa únicamente esa hoja.
+  const X = window.XLSX;
+  if (!X) throw new Error('No cargó la librería SheetJS');
+  const norm = (v) => normText(v).replace(/\s+/g, ' ');
+  const peek = X.read(buffer, { type: 'array', sheetRows: 6, dense: true, cellFormula: false, cellHTML: false, cellText: false });
+  let hoja = null, headerIdx = -1;
+  for (const name of peek.SheetNames) {
+    const rows = X.utils.sheet_to_json(peek.Sheets[name], { header: 1, raw: true, defval: null });
+    const i = rows.findIndex(r => r && norm(r[0]) === 'sku' && norm(r[2]).startsWith('lote'));
+    if (i >= 0) { hoja = name; headerIdx = i; break; }
+  }
+  if (!hoja) throw new Error('No encontré una hoja con los encabezados SKU, Producto y Lote.');
+  const wb = X.read(buffer, { type: 'array', sheets: [hoja], dense: true, cellFormula: false, cellHTML: false, cellText: false, cellDates: false });
+  const rows = X.utils.sheet_to_json(wb.Sheets[hoja], { header: 1, raw: true, defval: null, blankrows: false });
+  const hv = rows[headerIdx] || [];
+  const find = (re) => { for (let c = 3; c < hv.length; c++) { const t = norm(hv[c]); if (re.test(t) && !/\bkg\b/.test(t)) return c; } return null; };
+  let cAlm = find(/^existencias? en almacen$/);
+  let cOk = find(/^existencias? ok$/);
+  const cRech = find(/^rechazado/);
+  if (cAlm === null && cOk === null) { const c = cRech !== null ? cRech + 1 : 3; cAlm = c; cOk = c; }
+  if (cAlm === null) cAlm = cOk;
+  if (cOk === null) cOk = cAlm;
 
-  ws.eachRow({ includeEmpty: false }, (row) => {
-    const v = row.values;
-    const sku = cellText(v[1]);
-    const prod = cellText(v[2]);
-    const lote = cellText(v[3]);
-
-    if (!headerSkipped) {
-      headerSkipped = true;
-      if (normText(sku) === 'sku' || normText(prod) === 'producto') {
-        // Detecta si el archivo trae la columna RECHAZADO/CADUCADO/DAÑADO (formato nuevo,
-        // con 5 columnas) o el formato anterior (4 columnas, solo existencia).
-        const h4 = normText(cellText(v[4]));
-        const h5 = cellText(v[5]);
-        if (/rechazad|caducad|da[nñ]ad/.test(h4) && h5 !== undefined && h5 !== null && h5 !== '') {
-          colMerma = 4;
-          colExistencia = 5;
-        }
-        return;
-      }
+  const n = (x) => typeof x === 'number' ? x : (parseFloat(x) || 0);
+  const str = (x) => (x === null || x === undefined) ? '' : String(x).trim();
+  const lotes = {};
+  let producto = null, buf = [];
+  for (let i = headerIdx + 1; i < rows.length; i++) {
+    const v = rows[i]; if (!v) continue;
+    const sku = str(v[0]), prod = str(v[1]), lote = str(v[2]);
+    if (lote.toUpperCase() === 'TOTALES') {
+      if (sku) buf.forEach(x => { (lotes[x.l] = lotes[x.l] || []).push({ sku, producto: producto || prod, almacen: x.a, ok: x.o, rech: x.r }); });
+      buf = []; producto = null; continue;
     }
+    if (lote && !sku) { buf.push({ l: lote, a: n(v[cAlm]), o: n(v[cOk]), r: cRech !== null ? n(v[cRech]) : 0 }); if (!producto && prod) producto = prod; continue; }
+    if (prod && !sku && !lote && !producto) producto = prod;
+  }
+  const L = (c) => c !== null ? `${hv[c]} (col. ${c + 1})` : '—';
+  return { lotes, hoja, columnas: { almacen: L(cAlm), ok: L(cOk), rechazado: L(cRech) } };
+}
 
-    const skuS = (sku === null || sku === undefined || sku === '') ? null : String(sku).trim();
-    const prodS = (prod === null || prod === undefined || prod === '') ? null : String(prod).trim();
-    const loteS = (lote === null || lote === undefined || lote === '') ? null : String(lote).trim();
-    const qty = cellText(v[colExistencia]);
-    const qtyN = (typeof qty === 'number') ? qty : 0;
-    const qtyMermaRaw = colMerma ? cellText(v[colMerma]) : 0;
-    const qtyMermaN = (typeof qtyMermaRaw === 'number') ? qtyMermaRaw : 0;
-
-    if (prodS && !skuS && !loteS) {
-      currentProducto = prodS;
-    } else if (loteS && loteS.toUpperCase() !== 'TOTALES' && !skuS) {
-      buf.push([loteS, qtyN, qtyMermaN]);
-    } else if (loteS && loteS.toUpperCase() === 'TOTALES' && skuS) {
-      buf.forEach(([l, q, qm]) => {
-        if (!loteIndex[l]) loteIndex[l] = [];
-        loteIndex[l].push({ sku: skuS, producto: currentProducto, existencia: q });
-        if (colMerma) {
-          if (!loteIndexMerma[l]) loteIndexMerma[l] = [];
-          loteIndexMerma[l].push({ sku: skuS, producto: currentProducto, existencia: qm });
-        }
-      });
-      buf = [];
-      currentProducto = null;
-    }
-  });
+// Arma los índices que usa el resto de la app según la existencia elegida en Ajustes.
+export function indicesExistencias(lotes, campo = 'almacen') {
+  const loteIndex = {}, loteIndexMerma = {};
+  for (const l in lotes) for (const m of lotes[l]) {
+    (loteIndex[l] = loteIndex[l] || []).push({ sku: m.sku, producto: m.producto, existencia: m[campo] ?? m.almacen });
+    (loteIndexMerma[l] = loteIndexMerma[l] || []).push({ sku: m.sku, producto: m.producto, existencia: m.rech || 0 });
+  }
   return { loteIndex, loteIndexMerma };
 }
 

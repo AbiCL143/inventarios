@@ -7,8 +7,11 @@
 <title>Sistema de Inventarios</title>
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="img/icono.svg">
+<script>try{document.documentElement.dataset.theme=localStorage.getItem('tema')||(matchMedia('(prefers-color-scheme: dark)').matches?'oscuro':'claro')}catch(e){}</script>
 <style>
-  :root{--bg:#0F1520;--panel:#161E2B;--line:#2A3547;--ink:#EDEFF3;--soft:#9AA6B8;--faint:#5E6B80;--accent:#4FA3E3}
+  :root{--bg:#0F1520;--panel:#161E2B;--line:#2A3547;--ink:#EDEFF3;--soft:#9AA6B8;--faint:#5E6B80;--accent:#4FA3E3;--hov:#1C2635}
+  :root[data-theme=claro]{--bg:#f4f6f8;--panel:#ffffff;--line:#d8dee4;--ink:#263238;--soft:#5f6d79;--faint:#8a96a1;--hov:#eef2f6}
+  .user{font-size:13px;font-weight:600;white-space:nowrap}
   *{box-sizing:border-box} html,body{height:100%;margin:0}
   body{font-family:"Segoe UI",system-ui,-apple-system,Roboto,Arial,sans-serif;background:var(--bg);color:var(--ink);display:flex;min-height:100vh}
   .sidebar{width:270px;flex-shrink:0;background:var(--panel);border-right:1px solid var(--line);display:flex;flex-direction:column;padding:18px 14px;position:sticky;top:0;height:100vh;overflow-y:auto}
@@ -18,15 +21,15 @@
   .brand .t1{font-weight:700;font-size:15px}.brand .t2{font-size:11.5px;color:var(--faint)}
   .nav-label{font-size:10.5px;text-transform:uppercase;letter-spacing:1.2px;color:var(--faint);margin:12px 8px 8px}
   .nav-item{display:flex;gap:12px;padding:11px 12px;border-radius:11px;cursor:pointer;border:1px solid transparent;margin-bottom:5px;text-decoration:none;color:inherit}
-  .nav-item:hover{background:#1C2635}
-  .nav-item.active{background:#1C2635;border-color:var(--line)}
+  .nav-item:hover{background:var(--hov)}
+  .nav-item.active{background:var(--hov);border-color:var(--line)}
   .nav-icon{width:30px;height:30px;border-radius:8px;display:flex;align-items:center;justify-content:center;background:color-mix(in srgb,var(--c) 22%,transparent);color:var(--c);font-weight:700;font-size:13px;flex-shrink:0}
   .n1{font-weight:600;font-size:14px}.n2{font-size:12px;color:var(--soft);margin-top:2px;line-height:1.3}
   .foot{margin-top:auto;font-size:11.5px;color:var(--faint);padding:12px 8px 0}
   main{flex:1;display:flex;flex-direction:column;min-width:0}
   .topbar{display:flex;align-items:center;gap:10px;padding:10px 16px;border-bottom:1px solid var(--line);background:var(--panel)}
   .crumbs{flex:1;color:var(--soft);font-size:13.5px}.crumbs b{color:var(--ink)}
-  .btn{background:#1C2635;border:1px solid var(--line);color:var(--ink);padding:7px 12px;border-radius:9px;cursor:pointer;font-size:13px}
+  .btn{background:var(--hov);border:1px solid var(--line);color:var(--ink);padding:7px 12px;border-radius:9px;cursor:pointer;font-size:13px}
   .stage{flex:1;position:relative}
   .frame{position:absolute;inset:0;display:none}.frame.active{display:block}
   .frame iframe{width:100%;height:100%;border:0;background:#fff}
@@ -60,6 +63,8 @@
   <div class="topbar">
     <button class="btn menu-btn" id="menuBtn">☰</button>
     <div class="crumbs">Inventarios / <b id="crumb">Inicio</b></div>
+    <span class="user" id="userName"></span>
+    <button class="btn" id="themeBtn" title="Tema">🌙</button>
     <button class="btn opt" id="reloadBtn" title="Recargar la herramienta">⟳ Recargar</button>
     <button class="btn opt" id="newTabBtn" title="Abrir en pestaña nueva">⤢ Nueva pestaña</button>
   </div>
@@ -105,6 +110,19 @@
   document.getElementById('menuBtn').onclick = () => document.getElementById('sb').classList.toggle('open');
   document.getElementById('reloadBtn').onclick = () => { const f = document.querySelector(`#f-${cur} iframe`); if (f && f.src) f.src = f.src; };
   document.getElementById('newTabBtn').onclick = () => { const a = APPS.find(x => x.id === cur); if (a) window.open(a.path, '_blank'); };
+  // Tema claro/oscuro (se aplica también a las herramientas abiertas) y nombre arriba
+  const tb = document.getElementById('themeBtn');
+  const paintTheme = () => { tb.textContent = document.documentElement.dataset.theme === 'oscuro' ? '☀️' : '🌙'; };
+  tb.onclick = () => {
+    const t = document.documentElement.dataset.theme === 'oscuro' ? 'claro' : 'oscuro';
+    document.documentElement.dataset.theme = t; try { localStorage.setItem('tema', t); } catch (e) {}
+    document.querySelectorAll('iframe').forEach(f => { try { f.contentDocument.documentElement.dataset.theme = t; f.contentWindow.dispatchEvent(new Event('temachange')); } catch (e) {} });
+    paintTheme();
+  };
+  paintTheme();
+  const paintUser = () => { const n = localStorage.getItem('usuarioNombre') || ''; document.getElementById('userName').textContent = n ? '👤 ' + n : ''; };
+  paintUser(); window.addEventListener('storage', (e) => { if (e.key === 'usuarioNombre') paintUser(); if (e.key === 'tema') { document.documentElement.dataset.theme = e.newValue; paintTheme(); } });
+  setInterval(paintUser, 3000);
   const h0 = location.hash.slice(1); if (h0 && APPS.some(a => a.id === h0) && !mobile()) go(h0);
 
   // Logo guardado en Ajustes (Cíclicos → Archivos y ajustes)

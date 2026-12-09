@@ -7,8 +7,10 @@
 <title>Cíclicos de Inventario</title>
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="img/icono.svg">
+<script>try{document.documentElement.dataset.theme=localStorage.getItem('tema')||(matchMedia('(prefers-color-scheme: dark)').matches?'oscuro':'claro')}catch(e){}</script>
 <link rel="stylesheet" href="css/app.css">
 <script src="lib/exceljs.min.js" defer></script>
+<script src="lib/xlsx.mini.min.js" defer></script>
 <script src="lib/jszip.min.js" defer></script>
 <script src="lib/FileSaver.min.js" defer></script>
 </head>
@@ -20,6 +22,8 @@
     <div class="sub">Plan mensual · captura en celular · hoja para imprimir</div>
   </div>
   <div class="grow"></div>
+  <span class="user" id="userName" hidden></span>
+  <button class="pill icon" id="themeBtn" title="Tema">🌙</button>
   <button class="pill" id="syncPill" title="Estado de guardado"><span class="dot"></span><span id="syncTxt">Cargando…</span></button>
 </header>
 <nav class="tabs" id="tabs">

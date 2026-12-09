@@ -1,5 +1,7 @@
+// Configuración de Firebase (proyecto mis-inventarios).
+// Estos valores no son secretos: la protección real son las reglas de Firestore.
 export const FIREBASE_CONFIG = {
-  apiKey: "AIzaSyAX" + "HktrnP3hGD4r3YbkqPjruCPsVoEwvfI",
+  apiKey: "AIzaSyAXHktrnP3hGD4r3YbkqPjruCPsVoEwvfI",
   authDomain: "mis-inventarios-4c311.firebaseapp.com",
   projectId: "mis-inventarios-4c311",
   storageBucket: "mis-inventarios-4c311.firebasestorage.app",

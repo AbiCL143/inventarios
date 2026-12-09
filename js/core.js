@@ -62,6 +62,8 @@ export const DEFAULT_AJUSTES = {
   causas: ['Sin diferencia (conteo exacto)', 'Error de captura en WMS', 'Producto mal ubicado', 'Resto sin licencia', 'Salida no registrada', 'Merma o daño no reportado', 'Pendiente de investigar', 'Error de captura en Existencias', 'Otro'],
   responsables: ['Mesa de Control', 'Inventarios', 'Almacén', 'Devoluciones', 'Embarques', 'Planeación'],
   ciegoPorDefecto: false,
+  campoExistencia: 'almacen',   // 'almacen' = EXISTENCIA EN ALMACEN · 'ok' = EXISTENCIA OK
+  nombre: '',                   // nombre que se muestra arriba si no hay sesión de Google
 };
 
 // ---------------- Merma y restos ----------------

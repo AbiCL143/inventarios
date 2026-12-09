@@ -51,12 +51,16 @@ async function boot() {
   loadAjustes();
   const [inv, ex, mach] = await Promise.all([Store.getFile('inventario'), Store.getFile('existencias'), Store.getFile('machote')]);
   S.inv = inv; S.ex = ex; S.mach = mach;
+  aplicarCampoExistencia();
   recomputeCatalogo();
   Store.onStatus(renderSync);
   $('#syncPill').onclick = syncDialog;
+  $('#themeBtn').onclick = cambiarTema; pintarTema(); pintarUsuario();
+  window.addEventListener('temachange', pintarTema);
+  window.addEventListener('storage', (e) => { if (e.key === 'tema' && e.newValue) { document.documentElement.dataset.theme = e.newValue; pintarTema(); } });
   let pending = null;
   Store.on(({ col, ids, remote }) => {
-    if (col === 'ajustes') { loadAjustes(); }
+    if (col === 'ajustes') { loadAjustes(); aplicarCampoExistencia(); recomputeCatalogo(); }
     if (S.mute) return;
     if (col === 'capturas' && route().name === 'cap-det') { patchCapturas(ids); return; }
     clearTimeout(pending); pending = setTimeout(render, 120);
@@ -78,6 +82,18 @@ function loadAjustes() {
   if (S.nuevo.ciego === null) S.nuevo.ciego = false;
   const slot = $('#logoSlot');
   slot.innerHTML = d.logo ? `<img class="logo" src="${d.logo}" alt="Logo">` : `<a class="logo-ph" href="#archivos" title="Sube tu logo en Archivos y ajustes">Tu logo</a>`;
+}
+
+// Construye los índices de lotes con la existencia elegida (almacén u OK).
+function aplicarCampoExistencia() {
+  if (!S.ex || !S.ex.lotes) return;
+  const campo = S.aj.campoExistencia || 'almacen';
+  const idx = {}, idxM = {};
+  for (const l in S.ex.lotes) for (const m of S.ex.lotes[l]) {
+    (idx[l] = idx[l] || []).push({ sku: m.sku, producto: m.producto, existencia: campo === 'ok' ? m.ok : m.almacen });
+    (idxM[l] = idxM[l] || []).push({ sku: m.sku, producto: m.producto, existencia: m.rech || 0 });
+  }
+  S.ex.loteIndex = idx; S.ex.loteIndexMerma = idxM;
 }
 
 function recomputeCatalogo() {
@@ -102,7 +118,27 @@ function render() {
 }
 
 // ------------------------------------------------------------------ sincronización
+// ---- nombre arriba y tema claro/oscuro ----
+function pintarUsuario() {
+  const st = Store.status();
+  const nombre = st.user?.name || S.aj.nombre || '';
+  const el = $('#userName');
+  if (el) { el.textContent = nombre ? '👤 ' + nombre : ''; el.hidden = !nombre; }
+  try { localStorage.setItem('usuarioNombre', nombre); } catch (e) {}
+}
+function pintarTema() {
+  const t = document.documentElement.dataset.theme === 'oscuro' ? 'oscuro' : 'claro';
+  const b = $('#themeBtn'); if (b) { b.textContent = t === 'oscuro' ? '☀️' : '🌙'; b.title = t === 'oscuro' ? 'Cambiar a tema claro' : 'Cambiar a tema oscuro'; }
+}
+function cambiarTema() {
+  const t = document.documentElement.dataset.theme === 'oscuro' ? 'claro' : 'oscuro';
+  document.documentElement.dataset.theme = t;
+  try { localStorage.setItem('tema', t); } catch (e) {}
+  pintarTema();
+}
+
 function renderSync(st) {
+  pintarUsuario();
   const pill = $('#syncPill'), txt = $('#syncTxt');
   pill.className = 'pill';
   if (st.mode === 'local') { txt.textContent = 'Solo local'; pill.classList.add('warn'); }
@@ -922,7 +958,7 @@ function viewArchivos(v) {
     <p class="hint">Se leen y se guardan <b>solo en este navegador</b>; no se suben a internet. Vuelve a cargarlos cuando cambien: el plan detecta productos nuevos solo.</p>
     <div class="tbl-wrap" style="max-height:none"><table class="t"><tbody>
       <tr><td><b>Inventario WMS</b><div class="hint" style="margin:0">Id QR, SKU, Descripción, Cantidad, Lote, Posición</div></td><td>${f(S.inv)}</td><td><input type="file" accept=".xlsx" data-k="inventario"></td></tr>
-      <tr><td><b>Existencias base</b><div class="hint" style="margin:0">SKU, Producto, Lote, (Rechazado), Existencia</div></td><td>${f(S.ex)}</td><td><input type="file" accept=".xlsx" data-k="existencias"></td></tr>
+      <tr><td><b>Existencias base</b><div class="hint" style="margin:0">Columnas 1, 2 y 3 (SKU, Producto, Lote) + Existencia en almacén y Existencia OK</div></td><td>${f(S.ex)}${S.ex?.columnas ? `<div class="hint" style="margin:2px 0 0">Almacén: ${h(S.ex.columnas.almacen)} · OK: ${h(S.ex.columnas.ok)}</div>` : ''}</td><td><input type="file" accept=".xlsx" data-k="existencias"></td></tr>
       <tr><td><b>Formato de cíclico (machote)</b><div class="hint" style="margin:0">Tu plantilla .xlsx para imprimir</div></td><td>${f(S.mach)}</td><td><input type="file" accept=".xlsx" data-k="machote"></td></tr>
     </tbody></table></div><div id="fileMsg"></div></div>
 
@@ -939,6 +975,14 @@ function viewArchivos(v) {
     <h3>Rango de merma a excluir</h3>
     <div class="row">${['rack', 'posDesde', 'posHasta', 'nivelDesde', 'nivelHasta'].map(k => `<label class="field">${{ rack: 'Rack', posDesde: 'Posición desde', posHasta: 'hasta', nivelDesde: 'Nivel desde', nivelHasta: 'hasta' }[k]}<input class="sm" type="number" data-m="${k}" value="${A.merma[k]}"></label>`).join('')}
       <label class="field grow">Ubicaciones exactas de merma<input type="text" id="mExact" value="${h((A.merma.exactas || []).join(', '))}"></label></div>
+    <h3>Tu nombre</h3>
+    <div class="row"><label class="field grow">Se muestra arriba (si inicias sesión con Google se usa el de tu cuenta)<input type="text" id="aNombre" value="${h(A.nombre || '')}" placeholder="Ej. Abigail"></label></div>
+    <h3>Existencia que se usa por defecto</h3>
+    <p class="hint">Del archivo de existencias se toma esta columna para el plan (ABC) y para la tabla de lotes del cíclico.</p>
+    <div class="row" style="gap:18px">
+      <label class="chk"><input type="radio" name="aCampo" value="almacen" ${A.campoExistencia !== 'ok' ? 'checked' : ''}> Existencia en almacén</label>
+      <label class="chk"><input type="radio" name="aCampo" value="ok" ${A.campoExistencia === 'ok' ? 'checked' : ''}> Existencia OK</label>
+    </div>
     <h3>Clasificación ABC</h3>
     <div class="tbl-wrap" style="max-height:none"><table class="t"><thead><tr><th>Clase</th><th>Corte % acumulado</th><th>Conteos por mes</th><th>Tolerancia</th></tr></thead><tbody>
       ${['A', 'B', 'C'].map(c => `<tr><td><span class="badge b-${c}">${c}</span></td><td><input class="n" type="number" step="0.01" data-abc="${c}.corte" value="${A.abc[c].corte}"></td><td><input class="n" type="number" data-abc="${c}.conteos" value="${A.abc[c].conteos}"></td><td><input class="n" type="number" step="0.001" data-abc="${c}.tolerancia" value="${A.abc[c].tolerancia}"></td></tr>`).join('')}
@@ -964,10 +1008,12 @@ function viewArchivos(v) {
     a.merma.exactas = $('#mExact').value.split(',').map(s => s.trim().toUpperCase()).filter(Boolean);
     $$('[data-abc]', v).forEach(i => { const [c, k] = i.dataset.abc.split('.'); a.abc[c][k] = +i.value; });
     a.sabados = $('#aSab').checked;
+    a.nombre = $('#aNombre').value.trim();
+    a.campoExistencia = ($('input[name=aCampo]:checked') || {}).value || 'almacen';
     a.festivos = $('#aFest').value.split(',').map(s => s.trim()).filter(s => /^\d{4}-\d{2}-\d{2}$/.test(s));
     a.contadores = $('#aCont').value.split(',').map(s => s.trim()).filter(Boolean);
     await Store.put('ajustes', a);
-    recomputeCatalogo();
+    loadAjustes(); aplicarCampoExistencia(); recomputeCatalogo(); pintarUsuario();
     toast('Ajustes guardados.');
   };
 }
@@ -986,8 +1032,9 @@ async function cargarArchivo(k, file) {
       S.inv = { ...meta, rows, resumen: `${rows.length} renglones` };
       await Store.setFile('inventario', S.inv);
     } else if (k === 'existencias') {
-      const { loteIndex, loteIndexMerma } = await X.readExistenciasWorkbook(buf);
-      S.ex = { ...meta, loteIndex, loteIndexMerma, resumen: `${Object.keys(loteIndex).length} lotes` };
+      const r = await X.readExistenciasWorkbook(buf);
+      S.ex = { ...meta, lotes: r.lotes, columnas: r.columnas, hoja: r.hoja, resumen: `hoja "${r.hoja}" · ${Object.keys(r.lotes).length} lotes` };
+      aplicarCampoExistencia();
       await Store.setFile('existencias', S.ex);
     } else {
       S.mach = { ...meta, buf, resumen: 'listo' };
