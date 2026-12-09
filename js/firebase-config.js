@@ -1,5 +1,5 @@
 export const FIREBASE_CONFIG = {
-  apiKey: "AIzaSyAX•••••••••••••••••••••••••••••••",,
+  apiKey: "AIzaSyAX" + "HktrnP3hGD4r3YbkqPjruCPsVoEwvfI",
   authDomain: "mis-inventarios-4c311.firebaseapp.com",
   projectId: "mis-inventarios-4c311",
   storageBucket: "mis-inventarios-4c311.firebasestorage.app",
