@@ -1,7 +1,7 @@
 // Service worker: guarda la app en el dispositivo para que abra al instante
 // y funcione sin internet (los datos ya viven en IndexedDB).
 // Cambia VERSION cada vez que publiques cambios para que se actualice.
-const VERSION = 'v2-2026-12-09';
+const VERSION = 'v3-2026-12-09';
 const CORE = [
   './', './index.html', './ciclicos.html', './manifest.webmanifest',
   './css/app.css', './js/app.js', './js/core.js', './js/store.js', './js/excel.js', './js/firebase-config.js',
