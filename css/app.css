@@ -225,3 +225,40 @@ video.scan{width:100%;border-radius:10px;background:#000;max-height:50vh}
 .stepper{display:flex;gap:6px;margin-top:4px}
 .stepper .btn{min-width:48px;min-height:52px;font-size:20px}
 .stepper input{flex:1;min-width:0;font-size:22px;font-weight:700;text-align:center;min-height:52px}
+
+/* ---- íconos SVG ---- */
+.ic{width:1.15em;height:1.15em;vertical-align:-.2em;flex:none}
+.ib{display:inline-flex;align-items:center;gap:6px}
+.btn .ic{width:17px;height:17px}
+.pill.icon .ic{width:17px;height:17px;vertical-align:-3px}
+.tabs .ico{display:inline-flex}
+.tabs .ico .ic{width:18px;height:18px}
+.empty .big .ic{width:42px;height:42px;opacity:.55}
+.ck{display:inline-flex;align-items:center;justify-content:center}
+.ck .ic{width:30px;height:30px;stroke-width:3}
+@media (max-width:760px){.tabs .ico .ic{width:22px;height:22px}}
+
+/* ---- plan: valores automáticos ---- */
+.auto{display:inline-block;margin-left:5px;font-size:9.5px;font-weight:700;letter-spacing:.3px;text-transform:uppercase;color:var(--blue);background:var(--hover);border-radius:5px;padding:1px 4px;vertical-align:1px}
+.muted{color:var(--soft)}
+.btn.xs{min-height:26px;padding:2px 5px;border-radius:6px}
+.btn.xs .ic{width:14px;height:14px}
+.fis-cell{white-space:nowrap}
+.btn.sm{min-height:34px;padding:5px 10px;font-size:13px}
+
+/* ---- captura: resumen y editar ---- */
+.cap-sum{display:flex;align-items:center;gap:10px;margin-top:10px;padding:8px 10px;border-radius:10px;background:var(--hover)}
+.cap-sum .cnt{font-size:20px}
+.cap-sum.good .cnt{color:var(--green)}
+.cap-sum.bad .cnt{color:var(--red)}
+.cap-sum .dif{color:var(--red);font-weight:600}
+.cap-sum .sum-obs{font-size:12.5px;color:var(--soft);margin-top:2px}
+
+/* ---- dentro del panel: una sola barra ---- */
+.embed .top{display:none}
+.embed .tabs{top:0}
+.embed .cap-head{top:0}
+.embed .tabs .pill.in-tabs{margin:auto 0 auto auto;align-self:center}
+@media (min-width:761px){.embed .cap-head{top:48px}}
+@media (max-width:760px){.embed .tabs .pill.in-tabs{display:none}}
+table.t td.num{white-space:nowrap}

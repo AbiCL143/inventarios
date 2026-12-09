@@ -96,6 +96,31 @@ function aplicarCampoExistencia() {
   S.ex.loteIndex = idx; S.ex.loteIndexMerma = idxM;
 }
 
+// Existencia automática por SKU: WMS (inventario sin merma ni restos) y almacén/OK (archivo de existencias).
+function autoMap() {
+  if (S._ae && S._aeInv === S.inv && S._aeEx === S.ex && S._aeCampo === S.aj.campoExistencia) return S._ae;
+  const m = new Map();
+  const g = (k) => { let o = m.get(k); if (!o) m.set(k, o = { wms: 0, alm: 0 }); return o; };
+  if (S.inv?.rows && S.rules) for (const r of S.inv.rows) {
+    if (!r.sku || S.rules.isRestos(r.ubicacion) || S.rules.isMerma(r.ubicacion)) continue;
+    g(r.sku).wms += num(r.cantidad);
+  }
+  const campo = S.aj.campoExistencia || 'almacen';
+  if (S.ex?.lotes) for (const l in S.ex.lotes) for (const x of S.ex.lotes[l]) if (x.sku) g(x.sku).alm += num(campo === 'ok' ? x.ok : x.almacen);
+  S._ae = m; S._aeInv = S.inv; S._aeEx = S.ex; S._aeCampo = S.aj.campoExistencia;
+  return m;
+}
+function autoDe(sku) {
+  const o = autoMap().get(sku);
+  return { wms: S.inv ? (o ? o.wms : 0) : null, alm: S.ex ? (o ? o.alm : 0) : null };
+}
+const vacio = (x) => x === null || x === undefined || x === '';
+function conAuto(c) {
+  const a = autoDe(c.sku);
+  return { ...c, wms: vacio(c.wms) ? a.wms : c.wms, alm: vacio(c.alm) ? a.alm : c.alm, _autoW: vacio(c.wms) && a.wms !== null, _autoA: vacio(c.alm) && a.alm !== null };
+}
+const nomCampo = () => (S.aj.campoExistencia === 'ok' ? 'Exist. OK' : 'Exist. almacén');
+
 function recomputeCatalogo() {
   S.catalogo = clasificarABC(construirCatalogo({ loteIndex: S.ex?.loteIndex, inventario: S.inv?.rows }), S.aj.abc);
 }
@@ -123,12 +148,12 @@ function pintarUsuario() {
   const st = Store.status();
   const nombre = st.user?.name || S.aj.nombre || '';
   const el = $('#userName');
-  if (el) { el.textContent = nombre ? '👤 ' + nombre : ''; el.hidden = !nombre; }
+  if (el) { el.innerHTML = nombre ? IC('user') + '<span>' + h(nombre) + '</span>' : ''; el.hidden = !nombre; }
   try { localStorage.setItem('usuarioNombre', nombre); } catch (e) {}
 }
 function pintarTema() {
   const t = document.documentElement.dataset.theme === 'oscuro' ? 'oscuro' : 'claro';
-  const b = $('#themeBtn'); if (b) { b.textContent = t === 'oscuro' ? '☀️' : '🌙'; b.title = t === 'oscuro' ? 'Cambiar a tema claro' : 'Cambiar a tema oscuro'; }
+  const b = $('#themeBtn'); if (b) { b.innerHTML = IC(t === 'oscuro' ? 'sun' : 'moon'); b.title = t === 'oscuro' ? 'Cambiar a tema claro' : 'Cambiar a tema oscuro'; }
 }
 function cambiarTema() {
   const t = document.documentElement.dataset.theme === 'oscuro' ? 'claro' : 'oscuro';
@@ -191,8 +216,8 @@ function viewPlan(v) {
   let html = `<div class="row" style="margin-bottom:12px">
       <label class="field">Mes del plan<input type="month" id="mesSel" value="${mes}"></label>
       <div class="grow"></div>
-      ${plan ? `<button class="btn only-pc" id="btnExport">⬇ Exportar plan a Excel</button>
-      <button class="btn only-pc" id="btnRegen">↻ Re-generar pendientes</button>` : ''}
+      ${plan ? `<button class="btn only-pc" id="btnExport">${IC('download')} Exportar plan a Excel</button>
+      <button class="btn only-pc" id="btnRegen">${IC('refresh')} Re-generar pendientes</button>` : ''}
     </div>`;
 
   if (!plan) {
@@ -205,13 +230,13 @@ function viewPlan(v) {
   // ---- aviso de productos nuevos ----
   const { nuevos, sinExist } = nuevosVsPlan(plan, conteos);
   if (nuevos.length) {
-    html += `<div class="banner"><div class="grow"><b>🔔 ${nuevos.length} producto(s) nuevo(s)</b> con existencia que no están en el plan de ${nombreMes(mes)}:
+    html += `<div class="banner"><div class="grow"><b class="ib">${IC('bell')} ${nuevos.length} producto(s) nuevo(s)</b> con existencia que no están en el plan de ${nombreMes(mes)}:
       <div class="hint" style="margin:4px 0 0">${nuevos.slice(0, 8).map(c => `${h(c.sku)} ${h(c.producto)} <span class="badge b-${c.clase}">${c.clase}</span>`).join(' · ')}${nuevos.length > 8 ? ' …' : ''}</div></div>
       <button class="btn pri" id="btnAddNuevos">Agregar al plan</button>
       <button class="btn ghost" id="btnIgnNuevos">Ignorar</button></div>`;
   }
   if (sinExist.length && S.catalogo.length) {
-    html += `<div class="msg info">ℹ️ ${sinExist.length} SKU del plan ya no tienen existencia en el último archivo cargado. Sus conteos se conservan; si quieres quitarlos de los días que faltan usa “Re-generar pendientes”.</div>`;
+    html += `<div class="msg info">${sinExist.length} SKU del plan ya no tienen existencia en el último archivo cargado. Sus conteos se conservan; si quieres quitarlos de los días que faltan usa “Re-generar pendientes”.</div>`;
   }
   if (!S.catalogo.length) {
     html += `<div class="msg warn">Para detectar productos nuevos carga el archivo de existencias en <a href="#archivos">Archivos</a> (en este equipo).</div>`;
@@ -243,11 +268,11 @@ function viewPlan(v) {
   const causas = S.aj.causas, resp = S.aj.responsables;
   html += `<div class="card"><div class="row" style="align-items:center">
       <h2 class="grow">${S.dia ? fechaLarga(S.dia) : ''} · ${lista.length} conteo(s)</h2>
-      <button class="btn" id="btnCiegoDia">🖨 Hoja de conteo ciego</button>
-      <button class="btn pri" id="btnCicDia">＋ Crear cíclicos del día</button>
+      <button class="btn" id="btnCiegoDia">${IC('printer')} Hoja de conteo ciego</button>
+      <button class="btn pri" id="btnCicDia">${IC('plus')} Crear cíclicos del día</button>
     </div>
-    <p class="hint">Un cíclico por producto. Al terminar la captura en el celular, el WMS y el físico se llenan aquí solos. También puedes escribirlos a mano.</p>
-    <div class="tbl-wrap"><table class="t"><thead><tr><th>Código</th><th>Producto</th><th>Clase</th><th>Exist. WMS</th><th>Físico</th><th>Dif.</th><th>% Exact.</th><th>Estatus</th><th class="only-pc">Causa raíz</th><th class="only-pc">Responsable</th><th class="only-pc">Observaciones</th><th>Cíclico</th></tr></thead><tbody>
+    <p class="hint">Exist. WMS y ${nomCampo()} se llenan solos con los archivos cargados. El físico se llena al terminar la captura en el celular (o con el lápiz si contaste a mano).</p>
+    <div class="tbl-wrap"><table class="t"><thead><tr><th>Código</th><th>Producto</th><th>Clase</th><th>Exist. WMS</th><th>${nomCampo()}</th><th>Físico</th><th>Dif.</th><th>% Exact.</th><th>Estatus</th><th class="only-pc">Causa raíz</th><th class="only-pc">Responsable</th><th class="only-pc">Observaciones</th><th>Cíclico</th></tr></thead><tbody>
     ${lista.map(c => planRowHtml(c, causas, resp)).join('')}
     </tbody></table></div></div>`;
 
@@ -263,37 +288,61 @@ function viewPlan(v) {
   bindPlanTable(v);
 }
 
-function planRowHtml(c, causas, resp) {
+function planRowHtml(c0, causas, resp) {
+  const c = conAuto(c0);
   const e = evaluar(c, S.aj.abc);
   const cic = c.ciclicoId ? Store.get('ciclicos', c.ciclicoId) : null;
   const opt = (arr, sel) => `<option value=""></option>` + arr.map(x => `<option ${x === sel ? 'selected' : ''}>${h(x)}</option>`).join('');
+  const auto = (v, a, t) => vacio(v) ? '<span class="muted">—</span>' : `${h(fmt(v, 2))}${a ? `<span class="auto" title="${t}">auto</span>` : ''}`;
+  const tieneFis = !vacio(c.fisico);
   return `<tr data-id="${h(c.id)}">
     <td>${h(c.sku)}${c.origen === 'nuevo' ? ' <span class="badge b-nuevo">nuevo</span>' : ''}</td><td>${h(c.producto)}</td>
     <td><span class="badge b-${c.clase}">${c.clase}</span></td>
-    <td><input class="n" type="number" inputmode="decimal" data-f="wms" value="${c.wms ?? ''}"></td>
-    <td><input class="n" type="number" inputmode="decimal" data-f="fisico" value="${c.fisico ?? ''}"></td>
+    <td class="num">${auto(c.wms, c._autoW, 'Del inventario WMS cargado (sin merma ni restos)')}</td>
+    <td class="num">${auto(c.alm, c._autoA, 'Del archivo de existencias cargado')}</td>
+    <td class="num fis-cell" data-c="fis">${tieneFis ? `<b>${h(fmt(c.fisico, 2))}</b>` : '<span class="muted" title="Se llena al terminar la captura">pendiente</span>'} <button class="btn ghost xs" data-a="editFis" title="Escribir a mano" aria-label="Editar físico">${IC('pencil')}</button></td>
     <td class="num" data-c="dif">${e.dif === null ? '' : fmt(e.dif, 2)}</td>
     <td class="num" data-c="exact">${e.exact === null ? '' : pct(e.exact)}</td>
     <td data-c="st"><span class="badge ${statusCls(e.estatus)}">${e.estatus}</span></td>
     <td class="only-pc"><select data-f="causa">${opt(causas, c.causa)}</select></td>
     <td class="only-pc"><select data-f="responsable">${opt(resp, c.responsable)}</select></td>
     <td class="only-pc"><input type="text" data-f="obs" value="${h(c.obs || '')}" style="width:180px"></td>
-    <td>${cic ? `<a href="#captura/${cic.id}">${cic.estado === 'terminado' ? '✓ ver' : 'abrir'}</a>` : '—'}</td></tr>`;
+    <td>${cic ? `<a href="#captura/${cic.id}">${cic.estado === 'terminado' ? 'ver' : 'abrir'}</a>` : '—'}</td></tr>`;
 }
 
 function bindPlanTable(v) {
-  $$('tr[data-id] [data-f]', v).forEach(inp => inp.onchange = async () => {
+  const bindInp = (inp) => inp.onchange = async () => {
     const tr = inp.closest('tr'); const c = Store.get('conteos', tr.dataset.id); if (!c) return;
     const f = inp.dataset.f;
     const val = (f === 'wms' || f === 'fisico') ? numOrNull(inp.value) : inp.value;
-    const nc = { ...c, [f]: val };
-    if (f === 'fisico' && val !== null && !nc.fechaReal) nc.fechaReal = today();
+    let nc = { ...c, [f]: val };
+    if (f === 'fisico') {
+      if (val !== null) {
+        const a = autoDe(c.sku);
+        if (vacio(nc.wms) && a.wms !== null) nc.wms = a.wms;   // foto del WMS al momento del conteo
+        if (vacio(nc.alm) && a.alm !== null) nc.alm = a.alm;
+        if (!nc.fechaReal) nc.fechaReal = today();
+      }
+    }
     await mutePut('conteos', nc);
-    const e = evaluar(nc, S.aj.abc);
+    if (f === 'fisico') { tr.outerHTML = planRowHtml(nc, S.aj.causas, S.aj.responsables); const ntr = $(`tr[data-id="${CSS.escape(nc.id)}"]`, v); if (ntr) bindRow(ntr); return; }
+    const e = evaluar(conAuto(nc), S.aj.abc);
     $('[data-c=dif]', tr).textContent = e.dif === null ? '' : fmt(e.dif, 2);
     $('[data-c=exact]', tr).textContent = e.exact === null ? '' : pct(e.exact);
     $('[data-c=st]', tr).innerHTML = `<span class="badge ${statusCls(e.estatus)}">${e.estatus}</span>`;
-  });
+  };
+  const bindRow = (tr) => {
+    $$('[data-f]', tr).forEach(bindInp);
+    const b = $('[data-a=editFis]', tr);
+    if (b) b.onclick = () => {
+      const c = Store.get('conteos', tr.dataset.id); if (!c) return;
+      const td = $('[data-c=fis]', tr);
+      td.innerHTML = `<input class="n" type="number" inputmode="decimal" data-f="fisico" value="${c.fisico ?? ''}">`;
+      const inp = $('input', td); bindInp(inp); inp.focus(); inp.select();
+      inp.onkeydown = (ev) => { if (ev.key === 'Enter') inp.blur(); if (ev.key === 'Escape') render(); };
+    };
+  };
+  $$('tr[data-id]', v).forEach(bindRow);
 }
 
 function planVacio(mes) {
@@ -404,7 +453,7 @@ async function regenerarPendientes(mes) {
 async function exportarPlanXlsx(mes) {
   const { exportarPlan } = await import('./excel.js');
   const plan = planDe(mes); const conteos = conteosDe(mes);
-  const buf = await exportarPlan({ mes, conteos, catalogo: plan.catalogo, evaluar, kpi: kpis(conteos, S.aj.abc), abc: S.aj.abc });
+  const buf = await exportarPlan({ mes, conteos: conteos.map(conAuto), nomCampo: nomCampo(), catalogo: plan.catalogo, evaluar, kpi: kpis(conteos, S.aj.abc), abc: S.aj.abc });
   saveAs(new Blob([buf]), `Plan_Inventarios_${mes}.xlsx`);
 }
 
@@ -414,7 +463,7 @@ async function exportarPlanXlsx(mes) {
 function viewNuevo(v) {
   const N = S.nuevo;
   if (!S.inv) {
-    v.innerHTML = `<div class="card empty"><div class="big">📂</div><p>Para crear cíclicos necesito el <b>inventario WMS</b> en este equipo.</p><p class="hint">Cárgalo en <a href="#archivos">Archivos y ajustes</a> (normalmente desde la PC). Los cíclicos que crees se verán en tu celular para capturar.</p></div>`;
+    v.innerHTML = `<div class="card empty"><div class="big">${IC('folder')}</div><p>Para crear cíclicos necesito el <b>inventario WMS</b> en este equipo.</p><p class="hint">Cárgalo en <a href="#archivos">Archivos y ajustes</a> (normalmente desde la PC). Los cíclicos que crees se verán en tu celular para capturar.</p></div>`;
     return;
   }
   const skuOpts = skuOptions();
@@ -443,7 +492,7 @@ function viewNuevo(v) {
     crit.innerHTML = `
       <div class="row"><label class="field grow">Buscar producto (SKU o descripción)<input type="search" id="nBus" list="dlSku" placeholder="Ej. 1-02-015 o Manteca"></label>
       <button class="btn" id="btnAddSku">Agregar</button>
-      ${hoyPlan.length ? `<button class="btn" id="btnHoyPlan">📅 Agregar los ${hoyPlan.length} de hoy del plan</button>` : ''}</div>
+      ${hoyPlan.length ? `<button class="btn" id="btnHoyPlan">${IC('calendar')} Agregar los ${hoyPlan.length} de hoy del plan</button>` : ''}</div>
       <datalist id="dlSku">${skuOpts.map(o => `<option value="${h(o.sku)}">${h(o.desc)}</option>`).join('')}</datalist>
       <div class="chips" id="chips">${N.skus.map(s => `<span class="chip">${h(s)} · ${h((skuOpts.find(o => o.sku === s) || {}).desc || '')}<button data-s="${h(s)}">×</button></span>`).join('') || '<span class="hint">Aún no agregas productos.</span>'}</div>
       <label class="chk"><input type="checkbox" id="nPorSku" ${N.porSku ? 'checked' : ''}> Un cíclico por producto (como el machote)</label>`;
@@ -616,13 +665,13 @@ function viewCapturaLista(v) {
     return `<div class="cic" data-id="${c.id}"><div class="row" style="align-items:center"><div class="t1 grow">${h(c.titulo)}</div><span class="badge ${c.tipo === 'posicion' ? 'b-B' : 'b-A'}">${c.tipo === 'posicion' ? 'Posición' : 'Producto'}</span></div>
       <div class="meta">${fechaLarga(c.fecha)}${c.contador ? ' · ' + h(c.contador) : ''} · ${c.rows.length} tarima(s)${p.extras ? ` · ${p.extras} encontrada(s)` : ''}</div>
       <div class="prog"><i style="width:${p.total ? Math.round(p.done / p.total * 100) : 100}%"></i></div>
-      <div class="meta">${p.done}/${p.total} capturadas${c.estado === 'terminado' ? ' · ✓ terminado' : ''}</div></div>`;
+      <div class="meta">${p.done}/${p.total} capturadas${c.estado === 'terminado' ? ' · terminado' : ''}</div></div>`;
   };
   v.innerHTML = `
     <div class="row" style="margin-bottom:10px;align-items:center"><h2 class="grow" style="margin:0;font-size:18px">Cíclicos por capturar</h2>
-    <a class="btn pri only-pc" href="#nuevo">＋ Nuevo cíclico</a>
-    ${term.length ? `<button class="btn only-pc" id="btnZip">⬇ ZIP de terminados de hoy</button>` : ''}</div>
-    ${abiertos.length ? `<div class="cic-list">${abiertos.map(card).join('')}</div>` : `<div class="card empty"><div class="big">✅</div>No hay cíclicos abiertos.<p class="hint">Créalos desde el Plan del día o en “Nuevo cíclico” (en la PC, donde está cargado el inventario).</p></div>`}
+    <a class="btn pri only-pc" href="#nuevo">${IC('plus')} Nuevo cíclico</a>
+    ${term.length ? `<button class="btn only-pc" id="btnZip">${IC('download')} ZIP de terminados de hoy</button>` : ''}</div>
+    ${abiertos.length ? `<div class="cic-list">${abiertos.map(card).join('')}</div>` : `<div class="card empty"><div class="big">${IC('done')}</div>No hay cíclicos abiertos.<p class="hint">Créalos desde el Plan del día o en “Nuevo cíclico” (en la PC, donde está cargado el inventario).</p></div>`}
     ${term.length ? `<h3 style="margin:22px 0 10px">Terminados recientes</h3><div class="cic-list">${term.map(card).join('')}</div>` : ''}`;
   $$('.cic', v).forEach(el => el.onclick = () => location.hash = '#captura/' + el.dataset.id);
   $('#btnZip') && ($('#btnZip').onclick = () => zipTerminados(term.filter(c => c.fecha === today() || (c.terminado && new Date(c.terminado).toDateString() === new Date().toDateString()))));
@@ -630,7 +679,7 @@ function viewCapturaLista(v) {
 
 function viewCapturaDetalle(v, r) {
   const cic = Store.get('ciclicos', r.id);
-  if (!cic) { v.innerHTML = `<div class="card empty"><div class="big">🔎</div>No encontré ese cíclico (puede estar sincronizándose).<p><a href="#captura">Volver</a></p></div>`; return; }
+  if (!cic) { v.innerHTML = `<div class="card empty"><div class="big">${IC('search')}</div>No encontré ese cíclico (puede estar sincronizándose).<p><a href="#captura">Volver</a></p></div>`; return; }
   const caps = new Map(capturasDe(cic.id).map(c => [c.id, c]));
   const p = progreso(cic);
   const F = S.cap;
@@ -644,26 +693,26 @@ function viewCapturaDetalle(v, r) {
   const term = cic.estado === 'terminado';
   v.innerHTML = `
   <div class="cap-head">
-    <div class="row" style="align-items:center;gap:8px"><a class="btn ghost" href="#captura">←</a>
+    <div class="row" style="align-items:center;gap:8px"><a class="btn ghost" href="#captura" aria-label="Volver">${IC('back')}</a>
       <div class="grow"><div style="font-weight:700;font-size:16px">${h(cic.titulo)}</div>
       <div class="hint" style="margin:0">${fechaLarga(cic.fecha)}${cic.contador ? ' · ' + h(cic.contador) : ''} · ${cic.rows.length} tarima(s)${term ? ' · <b style="color:var(--green)">terminado</b>' : ''}</div></div>
       <div style="text-align:right;font-weight:700" id="progTxt">${p.done}/${p.total}</div></div>
     <div class="prog" style="margin:8px 0"><i id="progBar" style="width:${p.total ? Math.round(p.done / p.total * 100) : 100}%"></i></div>
     <div class="row" style="gap:8px"><input type="search" class="grow" id="capBus" placeholder="Buscar ubicación, SKU, lote o QR" value="${h(F.filtro)}" style="min-width:0">
-      <button class="btn" id="btnScan" title="Escanear QR o código">📷</button>
+      <button class="btn" id="btnScan" title="Escanear QR o código">${IC('scan')}</button>
       <label class="chk"><input type="checkbox" id="soloPend" ${F.soloPend ? 'checked' : ''}> Pendientes</label></div>
   </div>
-  <div id="capRows">${rows.map(row => capRowHtml(cic, row, caps.get(`${cic.id}__${row.i}`))).join('') || (cic.rows.length ? '<p class="hint">Sin renglones con ese filtro.</p>' : '<div class="card empty"><div class="big">📭</div>El sistema no tiene tarimas de este producto fuera de merma y restos.<p class="hint">Si lo encuentras en piso, usa “Agregar producto encontrado”. Si no hay nada, termina el cíclico: contará como 0.</p></div>')}</div>
+  <div id="capRows">${rows.map(row => capRowHtml(cic, row, caps.get(`${cic.id}__${row.i}`))).join('') || (cic.rows.length ? '<p class="hint">Sin renglones con ese filtro.</p>' : '<div class="card empty"><div class="big">' + IC('inbox') + '</div>El sistema no tiene tarimas de este producto fuera de merma y restos.<p class="hint">Si lo encuentras en piso, usa “Agregar producto encontrado”. Si no hay nada, termina el cíclico: contará como 0.</p></div>')}</div>
   ${extras.length ? `<h3>Encontrado en piso (no estaba en el sistema)</h3>${extras.map(x => extraHtml(x)).join('')}` : ''}
   <div class="card" style="margin-top:16px">
     <div class="row">
-      <button class="btn" id="btnExtra">＋ Agregar producto encontrado</button>
-      ${term ? `<button class="btn" id="btnReabrir">Reabrir</button>` : `<button class="btn ok big grow" id="btnTerminar">✓ Terminar cíclico</button>`}
+      <button class="btn" id="btnExtra">${IC('plus')} Agregar producto encontrado</button>
+      ${term ? `<button class="btn" id="btnReabrir">Reabrir</button>` : `<button class="btn ok big grow" id="btnTerminar">${IC('check')} Terminar cíclico</button>`}
     </div>
     <div class="row only-pc" style="margin-top:10px">
-      <button class="btn pri" id="btnXlsx">⬇ Excel con mi formato</button>
-      <button class="btn" id="btnPrint">🖨 Imprimir hoja llena</button>
-      <button class="btn" id="btnPrintCiego">🖨 Hoja en blanco (conteo en papel)</button>
+      <button class="btn pri" id="btnXlsx">${IC('download')} Excel con mi formato</button>
+      <button class="btn" id="btnPrint">${IC('printer')} Imprimir hoja llena</button>
+      <button class="btn" id="btnPrintCiego">${IC('printer')} Hoja en blanco (conteo en papel)</button>
       <div class="grow"></div>
       <button class="btn danger" id="btnDel">Eliminar cíclico</button>
     </div>
@@ -689,28 +738,33 @@ function capRowHtml(cic, row, cap) {
   const sys = row.cantidad;
   const ok = has && (cap.ok === true || (cap.ok === undefined && sys !== null && num(cap.fisico) === num(sys)));
   const bad = has && !ok;
-  const open = bad || (cap && cap._open);
+  const open = cap && cap._open;
   return `<div class="cap-row ${ok ? 'done' : ''} ${bad ? 'diff' : ''}" data-i="${row.i}">
     <div class="qr"><span class="lbl">ID QR</span><b>${h(row.id_qr || '—')}</b></div>
     <div class="row" style="align-items:baseline;gap:8px;margin-top:4px"><span class="lbl">POSICIÓN</span><div class="ub grow">${h(row.ubicacion || 'Sin posición')}</div><span class="sku">#${row.i + 1}</span></div>
     <div class="desc">${h(row.descripcion)}</div>
     <div class="sku">SKU <b>${h(row.sku)}</b> · Lote ${h(row.lote || '—')}</div>
     <div class="cap-act">
-      <div class="qty"><span class="lbl">CANTIDAD</span><b>${sys === null ? '—' : h(fmt(sys, 2))}</b>${bad ? `<span class="found">→ ${h(fmt(cap.fisico, 2))}</span>` : ''}</div>
-      <button class="ck ok ${ok ? 'on' : ''}" data-a="ok" aria-label="Correcto">✓</button>
-      <button class="ck no ${bad ? 'on' : ''}" data-a="no" aria-label="No coincide">✗</button>
+      <div class="qty"><span class="lbl">CANTIDAD</span><b>${sys === null ? '—' : h(fmt(sys, 2))}</b></div>
+      <button class="ck ok ${ok ? 'on' : ''}" data-a="ok" aria-label="Correcto">${IC('check')}</button>
+      <button class="ck no ${bad ? 'on' : ''}" data-a="no" aria-label="No coincide">${IC('x')}</button>
     </div>
+    ${has ? `<div class="cap-sum ${bad ? 'bad' : 'good'}">
+      <div class="grow"><span class="lbl">CONTADO</span> <b class="cnt">${h(fmt(cap.fisico, 2))}</b>${bad && sys !== null ? ` <span class="dif">(${num(cap.fisico) - num(sys) > 0 ? '+' : ''}${h(fmt(num(cap.fisico) - num(sys), 2))})</span>` : ''}
+      ${cap.obs ? `<div class="sum-obs">${h(cap.obs)}</div>` : ''}</div>
+      <button class="btn sm" data-a="edit">${IC('pencil')} Editar</button></div>` : ''}
     <div class="cap-com" ${open ? '' : 'hidden'}>
-      <div class="lbl">COMENTARIOS</div>
-      <textarea class="obs" rows="2" placeholder="¿Qué encontraste? Ej. caja dañada, faltan 5">${h(cap?.obs || '')}</textarea>
-      <div class="lbl" style="margin-top:8px">CANTIDAD QUE VES</div>
+      <div class="lbl">CANTIDAD QUE VES</div>
       <div class="stepper"><button class="btn" data-s="-1">−</button><input class="fis" type="number" inputmode="decimal" value="${has ? cap.fisico : (sys ?? '')}" aria-label="Cantidad encontrada"><button class="btn" data-s="1">+</button><button class="btn" data-s="0">0</button></div>
-      <div class="row" style="margin-top:8px"><span class="saved grow"></span><button class="btn pri" data-a="guardar">Guardar cantidad</button></div>
+      <div class="hint" style="margin:4px 0 0">La cantidad del sistema (${sys === null ? '—' : h(fmt(sys, 2))}) no se modifica; solo se guarda lo que contaste.</div>
+      <div class="lbl" style="margin-top:10px">COMENTARIOS</div>
+      <textarea class="obs" rows="2" placeholder="¿Qué encontraste? Ej. caja dañada, faltan 5">${h(cap?.obs || '')}</textarea>
+      <div class="row" style="margin-top:8px"><span class="saved grow"></span><button class="btn ghost" data-a="cancel">Cancelar</button><button class="btn pri" data-a="guardar">Guardar</button></div>
     </div>
   </div>`;
 }
 function extraHtml(x) {
-  return `<div class="cap-row done" data-x="${h(x.id)}"><div class="row"><div class="ub grow">${h(x.extra.ubicacion || 'Sin ubicación')}</div><button class="btn ghost" data-a="delx">🗑</button></div>
+  return `<div class="cap-row done" data-x="${h(x.id)}"><div class="row"><div class="ub grow">${h(x.extra.ubicacion || 'Sin ubicación')}</div><button class="btn ghost" data-a="delx" aria-label="Eliminar">${IC('trash')}</button></div>
     <div class="desc">${h(x.extra.descripcion || '')}</div><div class="sku">${h(x.extra.sku)} · Lote <b>${h(x.extra.lote || '—')}</b> · Físico <b>${fmt(x.fisico, 2)}</b>${x.obs ? ' · ' + h(x.obs) : ''}</div></div>`;
 }
 
@@ -727,6 +781,8 @@ function bindCard(cic, el) {
       const prev = Store.get('capturas', id) || {};
       await mutePut('capturas', { ...prev, id, cid: cic.id, i, obs: obs.value.trim(), por: Store.status().user?.name || '', fecha: today(), ...patch });
       updProg(cic);
+      const cur = Store.get('ciclicos', cic.id);
+      if (cur && cur.estado === 'terminado') await volcarAlPlan(cur);   // si ya estaba terminado, el plan se actualiza
     };
     const next = () => { const n = el.nextElementSibling; if (n && n.classList.contains('cap-row')) n.scrollIntoView({ behavior: 'smooth', block: 'center' }); };
     const repaint = () => { const c = Store.get('capturas', id); el.outerHTML = capRowHtml(cic, row, c); bindCapRows1(cic, i); };
@@ -734,9 +790,11 @@ function bindCard(cic, el) {
       await write({ ok: true, fisico: row.cantidad ?? 0 });
       repaint(); next();
     };
-    $('[data-a=no]', el).onclick = () => {
-      com.hidden = false; fis.focus(); fis.select();
-    };
+    const abrir = () => { com.hidden = false; fis.focus(); fis.select(); };
+    $('[data-a=no]', el).onclick = abrir;
+    const ed = $('[data-a=edit]', el);
+    if (ed) ed.onclick = () => { const c = Store.get('capturas', id); if (c && c.fisico != null) fis.value = c.fisico; abrir(); };
+    $('[data-a=cancel]', el).onclick = () => { com.hidden = true; };
     $$('[data-s]', el).forEach(b => b.onclick = () => {
       const d = +b.dataset.s;
       fis.value = d === 0 ? 0 : Math.max(0, num(fis.value) + d);
@@ -746,11 +804,11 @@ function bindCard(cic, el) {
       if (v === null) return toast('Escribe la cantidad que ves.');
       const coincide = row.cantidad !== null && v === num(row.cantidad);
       await write({ ok: coincide, fisico: v });
-      saved.textContent = 'Guardado ✓';
+      saved.textContent = 'Guardado';
       repaint(); next();
     };
     let t = null;
-    obs.oninput = () => { clearTimeout(t); t = setTimeout(async () => { const prev = Store.get('capturas', id); await write({ fisico: prev?.fisico ?? null, ok: prev?.ok }); saved.textContent = 'Comentario guardado ✓'; }, 600); };
+    obs.oninput = () => { clearTimeout(t); t = setTimeout(async () => { const prev = Store.get('capturas', id); await write({ fisico: prev?.fisico ?? null, ok: prev?.ok }); saved.textContent = 'Comentario guardado'; }, 600); };
     fis.onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); $('[data-a=guardar]', el).click(); } };
   }
 }
@@ -824,7 +882,8 @@ async function volcarAlPlan(cic) {
     rows.forEach(r => { const cp = caps.find(x => x.i === r.i && !x.extra); fis += cp ? num(cp.fisico) : 0; });
     caps.filter(x => x.extra && x.extra.sku === c.sku).forEach(x => fis += num(x.fisico));
     const obs = caps.filter(x => x.obs && (x.extra ? x.extra.sku === c.sku : rows.some(r => r.i === x.i))).map(x => x.obs).join(' | ');
-    upd.push({ ...c, wms, fisico: fis, fechaReal: today(), obs: c.obs || obs });
+    const a = autoDe(c.sku);
+    upd.push({ ...c, wms, alm: a.alm !== null ? a.alm : (c.alm ?? null), fisico: fis, fechaReal: c.fechaReal || today(), obs: c.obs || obs });
   }
   if (upd.length) await Store.putMany('conteos', upd);
 }
@@ -952,7 +1011,7 @@ async function zipTerminados(cics) {
 // =====================================================================
 function viewArchivos(v) {
   const A = S.aj, st = Store.status();
-  const f = (o) => o ? `<span style="color:var(--green)">✓ ${h(o.nombre)} · ${new Date(o.fecha).toLocaleString('es-MX', { dateStyle: 'short', timeStyle: 'short' })}${o.resumen ? ' · ' + h(o.resumen) : ''}</span>` : 'No cargado';
+  const f = (o) => o ? `<span style="color:var(--green)">${IC('check')} ${h(o.nombre)} · ${new Date(o.fecha).toLocaleString('es-MX', { dateStyle: 'short', timeStyle: 'short' })}${o.resumen ? ' · ' + h(o.resumen) : ''}</span>` : 'No cargado';
   v.innerHTML = `
   <div class="card"><h2>Archivos de este equipo</h2>
     <p class="hint">Se leen y se guardan <b>solo en este navegador</b>; no se suben a internet. Vuelve a cargarlos cuando cambien: el plan detecta productos nuevos solo.</p>
@@ -1044,7 +1103,7 @@ async function cargarArchivo(k, file) {
     render();
     const plan = planDe(monthKey());
     const { nuevos } = nuevosVsPlan(plan, conteosDe(monthKey()));
-    $('#fileMsg').innerHTML = `<div class="msg ok">✓ ${h(file.name)} cargado.${nuevos.length ? ` <b>${nuevos.length} producto(s) nuevo(s)</b> no están en el plan del mes: <a href="#plan">revisar en Plan</a>.` : ''}</div>`;
+    $('#fileMsg').innerHTML = `<div class="msg ok">${h(file.name)} cargado.${nuevos.length ? ` <b>${nuevos.length} producto(s) nuevo(s)</b> no están en el plan del mes: <a href="#plan">revisar en Plan</a>.` : ''}</div>`;
   } catch (e) {
     console.error(e);
     msg.innerHTML = `<div class="msg err">No pude leer ${h(file.name)}: ${h(e.message)}</div>`;

@@ -1,8 +1,9 @@
 // Service worker: guarda la app en el dispositivo para que abra rápido y sin internet.
 // Cambia VERSION cada vez que publiques cambios para que se actualice.
-const VERSION = 'v5-2026-12-09';
+const VERSION = 'v6-2026-12-09';
 const CORE = [
-  './css/app.css', './js/app.js', './js/core.js', './js/store.js', './js/excel.js', './js/firebase-config.js',
+  './css/app.css', './js/app.js',
+  './js/icons.js', './js/core.js', './js/store.js', './js/excel.js', './js/firebase-config.js',
   './lib/exceljs.min.js', './lib/xlsx.mini.min.js', './lib/jszip.min.js', './lib/FileSaver.min.js', './img/icono.svg', './img/icono-192.png',
 ];
 

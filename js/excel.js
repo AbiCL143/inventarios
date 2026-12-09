@@ -500,7 +500,7 @@ export async function generateCiclico(machoteBuffer, titulo, detailRows, loteRow
 // ---------------------------------------------------------------------
 // Exportar el plan del mes a Excel (Programa de Conteos + Catálogo ABC + KPI)
 // ---------------------------------------------------------------------
-export async function exportarPlan({ mes, conteos, catalogo, evaluar, kpi, abc }) {
+export async function exportarPlan({ mes, conteos, catalogo, evaluar, kpi, abc, nomCampo }) {
   const wb = new ExcelJS.Workbook();
   const head = (ws, cols) => {
     ws.columns = cols.map(c => ({ header: c[0], key: c[1], width: c[2] || 14 }));
@@ -510,14 +510,14 @@ export async function exportarPlan({ mes, conteos, catalogo, evaluar, kpi, abc }
     ws.views = [{ state: 'frozen', ySplit: 1 }];
   };
   const ws = wb.addWorksheet('Programa de Conteos');
-  head(ws, [['Día', 'dia', 6], ['Fecha', 'fecha', 12], ['Sem.', 'sem', 6], ['Código', 'sku', 16], ['Producto', 'producto', 38], ['Clase', 'clase', 7], ['Exist. base', 'base'], ['Exist. WMS al conteo', 'wms'], ['Conteo físico', 'fisico'], ['Diferencia', 'dif'], ['% Exactitud', 'exact'], ['Estatus', 'estatus', 20], ['Causa raíz', 'causa', 26], ['Responsable', 'responsable', 18], ['Observaciones / Reconteo', 'obs', 30], ['Origen', 'origen', 12]]);
+  head(ws, [['Día', 'dia', 6], ['Fecha', 'fecha', 12], ['Sem.', 'sem', 6], ['Código', 'sku', 16], ['Producto', 'producto', 38], ['Clase', 'clase', 7], ['Exist. base', 'base'], ['Exist. WMS al conteo', 'wms'], [nomCampo || 'Exist. almacén', 'alm'], ['Conteo físico', 'fisico'], ['Diferencia', 'dif'], ['% Exactitud', 'exact'], ['Estatus', 'estatus', 20], ['Causa raíz', 'causa', 26], ['Responsable', 'responsable', 18], ['Observaciones / Reconteo', 'obs', 30], ['Origen', 'origen', 12]]);
   for (const c of conteos) {
     const e = evaluar(c, abc);
-    const row = ws.addRow({ ...c, fecha: c.fecha, dif: e.dif, exact: e.exact, estatus: e.estatus, wms: c.wms === '' ? null : c.wms, fisico: c.fisico === '' ? null : c.fisico });
+    const row = ws.addRow({ ...c, alm: c.alm ?? null, fecha: c.fecha, dif: e.dif, exact: e.exact, estatus: e.estatus, wms: c.wms === '' ? null : c.wms, fisico: c.fisico === '' ? null : c.fisico });
     row.getCell('exact').numFmt = '0.0%';
     if (e.estatus === 'Fuera de tolerancia') row.getCell('estatus').font = { color: { argb: 'FFC0392B' }, bold: true };
   }
-  ws.autoFilter = { from: 'A1', to: 'P1' };
+  ws.autoFilter = { from: 'A1', to: 'Q1' };
 
   const wc = wb.addWorksheet('Catálogo ABC');
   head(wc, [['#', 'rank', 5], ['Código', 'sku', 16], ['Producto', 'producto', 38], ['Existencia base', 'base'], ['% partic.', 'part'], ['% acumulado', 'acum'], ['Clase', 'clase', 7], ['Conteos/mes', 'conteosMes'], ['Programados', 'prog'], ['Ejecutados', 'ejec']]);

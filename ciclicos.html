@@ -7,7 +7,8 @@
 <title>Cíclicos de Inventario</title>
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="img/icono.svg">
-<script>try{document.documentElement.dataset.theme=localStorage.getItem('tema')||(matchMedia('(prefers-color-scheme: dark)').matches?'oscuro':'claro')}catch(e){}</script>
+<script>try{if(window.self!==window.top)document.documentElement.classList.add('embed')}catch(e){document.documentElement.classList.add('embed')}
+try{document.documentElement.dataset.theme=localStorage.getItem('tema')||(matchMedia('(prefers-color-scheme: dark)').matches?'oscuro':'claro')}catch(e){}</script>
 <link rel="stylesheet" href="css/app.css">
 <script src="lib/exceljs.min.js" defer></script>
 <script src="lib/xlsx.mini.min.js" defer></script>
@@ -23,18 +24,21 @@
   </div>
   <div class="grow"></div>
   <span class="user" id="userName" hidden></span>
-  <button class="pill icon" id="themeBtn" title="Tema">🌙</button>
+  <button class="pill icon" id="themeBtn" title="Tema"></button>
   <button class="pill" id="syncPill" title="Estado de guardado"><span class="dot"></span><span id="syncTxt">Cargando…</span></button>
 </header>
 <nav class="tabs" id="tabs">
-  <a href="#plan" data-r="plan"><span class="ico">📅</span>Plan</a>
-  <a href="#nuevo" data-r="nuevo"><span class="ico">＋</span>Nuevo cíclico</a>
-  <a href="#captura" data-r="captura"><span class="ico">📱</span>Captura</a>
-  <a href="#archivos" data-r="archivos"><span class="ico">⚙️</span>Archivos y ajustes</a>
+  <a href="#plan" data-r="plan"><span class="ico" data-ic="calendar"></span>Plan</a>
+  <a href="#nuevo" data-r="nuevo"><span class="ico" data-ic="plus"></span>Nuevo cíclico</a>
+  <a href="#captura" data-r="captura"><span class="ico" data-ic="phone"></span>Captura</a>
+  <a href="#archivos" data-r="archivos"><span class="ico" data-ic="settings"></span>Archivos y ajustes</a>
 </nav>
-<main id="view"><div class="empty"><div class="big">⏳</div>Cargando…</div></main>
+<main id="view"><div class="empty">Cargando…</div></main>
 <div id="print"></div>
 <dialog id="dlg"></dialog>
+<script src="js/icons.js"></script>
+<script>document.querySelectorAll("[data-ic]").forEach(e => e.innerHTML = IC(e.dataset.ic));
+if (document.documentElement.classList.contains('embed')) { const p = document.getElementById('syncPill'); p.classList.add('in-tabs'); document.getElementById('tabs').appendChild(p); }</script>
 <script type="module" src="js/app.js"></script>
 <script>if ("serviceWorker" in navigator && location.protocol.startsWith("http")) navigator.serviceWorker.register("sw.js").catch(() => {});</script>
 </body>
