@@ -1,0 +1,16 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Cada cuenta solo puede leer y escribir SU propia carpeta: users/{su uid}/...
+    // Cambia TU_CORREO@gmail.com por tu correo para que nadie más pueda usar la base.
+    match /users/{uid}/{document=**} {
+      allow read, write: if request.auth != null
+                         && request.auth.uid == uid
+                         && request.auth.token.email == 'TU_CORREO@gmail.com';
+    }
+    // Todo lo demás está cerrado.
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

@@ -1,0 +1,121 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0F1520">
+<title>Sistema de Inventarios</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="img/icono.svg">
+<style>
+  :root{--bg:#0F1520;--panel:#161E2B;--line:#2A3547;--ink:#EDEFF3;--soft:#9AA6B8;--faint:#5E6B80;--accent:#4FA3E3}
+  *{box-sizing:border-box} html,body{height:100%;margin:0}
+  body{font-family:"Segoe UI",system-ui,-apple-system,Roboto,Arial,sans-serif;background:var(--bg);color:var(--ink);display:flex;min-height:100vh}
+  .sidebar{width:270px;flex-shrink:0;background:var(--panel);border-right:1px solid var(--line);display:flex;flex-direction:column;padding:18px 14px;position:sticky;top:0;height:100vh;overflow-y:auto}
+  .brand{display:flex;align-items:center;gap:10px;padding:4px 6px 18px;border-bottom:1px solid var(--line);margin-bottom:14px;min-height:62px}
+  .brand img{max-height:44px;max-width:150px;object-fit:contain;background:#fff;border-radius:8px;padding:3px}
+  .brand .ph{height:40px;padding:0 10px;border:1.5px dashed var(--line);border-radius:8px;display:flex;align-items:center;font-size:12px;color:var(--soft)}
+  .brand .t1{font-weight:700;font-size:15px}.brand .t2{font-size:11.5px;color:var(--faint)}
+  .nav-label{font-size:10.5px;text-transform:uppercase;letter-spacing:1.2px;color:var(--faint);margin:12px 8px 8px}
+  .nav-item{display:flex;gap:12px;padding:11px 12px;border-radius:11px;cursor:pointer;border:1px solid transparent;margin-bottom:5px;text-decoration:none;color:inherit}
+  .nav-item:hover{background:#1C2635}
+  .nav-item.active{background:#1C2635;border-color:var(--line)}
+  .nav-icon{width:30px;height:30px;border-radius:8px;display:flex;align-items:center;justify-content:center;background:color-mix(in srgb,var(--c) 22%,transparent);color:var(--c);font-weight:700;font-size:13px;flex-shrink:0}
+  .n1{font-weight:600;font-size:14px}.n2{font-size:12px;color:var(--soft);margin-top:2px;line-height:1.3}
+  .foot{margin-top:auto;font-size:11.5px;color:var(--faint);padding:12px 8px 0}
+  main{flex:1;display:flex;flex-direction:column;min-width:0}
+  .topbar{display:flex;align-items:center;gap:10px;padding:10px 16px;border-bottom:1px solid var(--line);background:var(--panel)}
+  .crumbs{flex:1;color:var(--soft);font-size:13.5px}.crumbs b{color:var(--ink)}
+  .btn{background:#1C2635;border:1px solid var(--line);color:var(--ink);padding:7px 12px;border-radius:9px;cursor:pointer;font-size:13px}
+  .stage{flex:1;position:relative}
+  .frame{position:absolute;inset:0;display:none}.frame.active{display:block}
+  .frame iframe{width:100%;height:100%;border:0;background:#fff}
+  .home{padding:28px;overflow:auto;position:absolute;inset:0}
+  .home h1{margin:0 0 6px;font-size:24px}.home p{color:var(--soft);max-width:720px;line-height:1.5}
+  .cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:14px;margin-top:18px}
+  .card{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:16px;cursor:pointer;text-decoration:none;color:inherit;display:block}
+  .card:hover{border-color:var(--c)}
+  .card h3{margin:10px 0 6px;font-size:16px}.card p{font-size:13px;margin:0}
+  .menu-btn{display:none}
+  @media (max-width:760px){
+    body{display:block}
+    .sidebar{position:fixed;z-index:50;left:-290px;transition:left .2s;height:100%}
+    .sidebar.open{left:0;box-shadow:0 0 0 100vmax rgba(0,0,0,.5)}
+    .menu-btn{display:inline-block}
+    main{min-height:100vh}
+    .home{position:static;padding:18px}
+    .topbar .opt{display:none}
+  }
+</style>
+</head>
+<body>
+<aside class="sidebar" id="sb">
+  <div class="brand"><span id="logo"><span class="ph">Tu logo</span></span><div><div class="t1">Inventarios</div><div class="t2">panel unificado</div></div></div>
+  <div class="nav-label">Herramientas</div>
+  <a class="nav-item active" data-t="home" style="--c:#4FA3E3"><div class="nav-icon">◆</div><div><div class="n1">Inicio</div><div class="n2">Vista general</div></div></a>
+  <div id="nav"></div>
+  <div class="foot">Todo corre en tu navegador.<br>Los archivos no se suben a internet.</div>
+</aside>
+<main>
+  <div class="topbar">
+    <button class="btn menu-btn" id="menuBtn">☰</button>
+    <div class="crumbs">Inventarios / <b id="crumb">Inicio</b></div>
+    <button class="btn opt" id="reloadBtn" title="Recargar la herramienta">⟳ Recargar</button>
+    <button class="btn opt" id="newTabBtn" title="Abrir en pestaña nueva">⤢ Nueva pestaña</button>
+  </div>
+  <div class="stage" id="stage">
+    <div class="frame active home" id="f-home">
+      <h1>Sistema de Inventarios</h1>
+      <p>Tus herramientas en un solo lugar. Los cíclicos guardan el plan y las capturas (y se sincronizan con tu celular si activas Firebase). Las demás herramientas siguen funcionando igual que antes.</p>
+      <div class="cards" id="cards"></div>
+    </div>
+  </div>
+</main>
+<script type="module">
+  // Lista de herramientas (antes estaba en apps-config.js, que no venía en la carpeta)
+  const APPS = [
+    { id: 'ciclicos', name: 'Cíclicos de Inventario', desc: 'Plan mensual, cíclicos por producto o posición, captura en celular e impresión.', short: 'CC', color: '#7CC9A9', path: 'ciclicos.html' },
+    { id: 'auditoria', name: 'Auditoría Base vs WMS', desc: 'Compara existencias base contra WMS para los SKU del plan.', short: 'AU', color: '#4FA3E3', path: 'modulos/auditoria.html' },
+    { id: 'cotejo', name: 'Cotejo WMS · Existencias', desc: 'Tablero de diferencias por lote entre WMS y existencias.', short: 'CW', color: '#DE9F34', path: 'modulos/cotejo-wms.html' },
+    { id: 'conciliacion', name: 'Conciliación de Merma', desc: 'Descuenta lo enviado a Calidad contra el registro interno de mermas.', short: 'CM', color: '#C77DD2', path: 'modulos/conciliacion-merma.html' },
+    { id: 'cruce', name: 'Cruce Merma × Calidad', desc: 'Cruce diario Inventarios × Calidad × Sistemas.', short: 'CR', color: '#E36F6F', path: 'modulos/cruce-merma-calidad.html' },
+  ];
+  const mobile = () => matchMedia('(max-width:760px)').matches;
+  const nav = document.getElementById('nav'), cards = document.getElementById('cards'), stage = document.getElementById('stage');
+  APPS.forEach(a => {
+    nav.insertAdjacentHTML('beforeend', `<a class="nav-item" data-t="${a.id}" href="${a.path}" style="--c:${a.color}"><div class="nav-icon">${a.short}</div><div><div class="n1">${a.name}</div><div class="n2">${a.desc}</div></div></a>`);
+    cards.insertAdjacentHTML('beforeend', `<a class="card" data-t="${a.id}" href="${a.path}" style="--c:${a.color}"><div class="nav-icon">${a.short}</div><h3>${a.name}</h3><p>${a.desc}</p></a>`);
+    stage.insertAdjacentHTML('beforeend', `<div class="frame" id="f-${a.id}"><iframe data-src="${a.path}" title="${a.name}"></iframe></div>`);
+  });
+  let cur = 'home';
+  function go(t) {
+    cur = t;
+    document.querySelectorAll('.nav-item').forEach(e => e.classList.toggle('active', e.dataset.t === t));
+    document.querySelectorAll('.frame').forEach(e => e.classList.toggle('active', e.id === 'f-' + t));
+    document.getElementById('crumb').textContent = t === 'home' ? 'Inicio' : APPS.find(a => a.id === t).name;
+    const f = document.querySelector(`#f-${t} iframe`); if (f && !f.src) f.src = f.dataset.src;
+    document.getElementById('sb').classList.remove('open');
+    history.replaceState(null, '', t === 'home' ? '#' : '#' + t);
+  }
+  document.querySelectorAll('[data-t]').forEach(el => el.addEventListener('click', (e) => {
+    // En el celular se abre la herramienta a pantalla completa (sin marco)
+    if (mobile() || e.ctrlKey || e.metaKey) return;
+    e.preventDefault(); go(el.dataset.t);
+  }));
+  document.getElementById('menuBtn').onclick = () => document.getElementById('sb').classList.toggle('open');
+  document.getElementById('reloadBtn').onclick = () => { const f = document.querySelector(`#f-${cur} iframe`); if (f && f.src) f.src = f.src; };
+  document.getElementById('newTabBtn').onclick = () => { const a = APPS.find(x => x.id === cur); if (a) window.open(a.path, '_blank'); };
+  const h0 = location.hash.slice(1); if (h0 && APPS.some(a => a.id === h0) && !mobile()) go(h0);
+
+  // Logo guardado en Ajustes (Cíclicos → Archivos y ajustes)
+  try {
+    const { Store } = await import('./js/store.js');
+    await Store.init({ cloud: false });
+    const paint = () => { const a = Store.get('ajustes', 'main'); document.getElementById('logo').innerHTML = a?.logo ? `<img src="${a.logo}" alt="Logo">` : '<span class="ph">Tu logo</span>'; };
+    paint(); Store.on(({ col }) => col === 'ajustes' && paint());
+  } catch (e) { console.warn(e); }
+
+  if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+</script>
+</body>
+</html>

@@ -1,0 +1,545 @@
+// =====================================================================
+// excel.js — Lectura de los Excel y llenado del machote de cíclico.
+// Las funciones de lectura y de llenado son las del Generador v2 (mismo
+// comportamiento probado: expansión de tablas, fórmulas y formato), con
+// un cambio: ahora también escribe el conteo FÍSICO y las observaciones
+// capturadas desde el celular.
+// Requiere window.ExcelJS (lib/exceljs.min.js).
+// =====================================================================
+import { normText } from './core.js';
+const ExcelJS = window.ExcelJS;
+
+export const CFG = {
+  DETAIL_FIRST_ROW: 8,
+  DETAIL_LAST_ROW_INITIAL: 35,   // capacidad inicial: 28 renglones (filas 8-35)
+  LOTE_FIRST_ROW: 8,
+  LOTE_LAST_ROW_INITIAL: 17,     // capacidad inicial: 10 lotes (filas 8-17)
+  LOTE_TOTALES_ROW_INITIAL: 18,  // fila de totales de la tabla LOTES / EXISTENCIAS OK
+  MERMA_FIRST_ROW: 22,
+  MERMA_LAST_ROW_INITIAL: 31,    // capacidad inicial: 10 lotes (filas 22-31)
+  MERMA_TOTALES_ROW_INITIAL: 32, // fila de totales de la tabla MERMA
+  ALMACEN_ROW_INITIAL: 34,       // fila "EXISTENCIAS ALMACÉN" (=LOTES totales + MERMA totales)
+  ALMACEN_COL: 13,               // M
+  TOTAL_ROW_INITIAL: 36,         // fila "TOTAL" (suma de la columna Cantidad)
+  DETAIL_COLS: { tarima: 1, id_qr: 2, sku: 3, descripcion: 4, cantidad: 5, lote: 6, ubicacion: 7 }, // A-G
+  OBS_COL: 9,                    // I = Comentarios/Observaciones
+  OBS_MERGE_ENABLED: false,      // false = no se toca la columna I: queda como en el machote (renglón por renglón, sin combinar, con sus bordes originales)
+  OBS_INCLUDE_HEADER_ROW: true,  // combina también la celda del encabezado (donde dice "Observaciones") — solo aplica si OBS_MERGE_ENABLED es true
+  OBS_HEADER_ROW: 7,             // fila del encabezado "Observaciones" (normalmente 1 arriba de DETAIL_FIRST_ROW)
+  LOTE_COLS: { lote: 12, existencia: 13 }, // L, M (usadas tanto en la tabla LOTES como en la tabla MERMA)
+  TITLE_ROWS_PROTECTED: 2,       // filas 1 y 2 nunca se tocan (CONTEO CICLICO, 4 PACK AAK, etc.)
+  FISICO_COL_DEFAULT: 8,         // H = Físico (se detecta solo leyendo la fórmula FÍSICO de la tabla de lotes)
+  FECHA_CELL: { row: 4, col: 2 },     // B4, junto a "Fecha de Conteo:"
+  CONTADOR_CELL: { row: 4, col: 6 },  // F4, junto a "Contador:"
+};
+
+function cellText(cell) {
+  if (cell === null || cell === undefined) return '';
+  if (typeof cell === 'object') {
+    if (cell.richText) return cell.richText.map(t => t.text).join('');
+    if (cell.result !== undefined) return cell.result;
+    if (cell.text !== undefined) return cell.text;
+    if (cell instanceof Date) return cell;
+  }
+  return cell;
+}
+
+export async function readInventarioWorkbook(buffer) {
+  const wb = new ExcelJS.Workbook();
+  await wb.xlsx.load(buffer);
+  const ws = wb.worksheets[0];
+  const rows = [];
+  let rowIdx = 0;
+  ws.eachRow({ includeEmpty: false }, (row) => {
+    rowIdx++;
+    if (rowIdx === 1) return; // encabezado
+    const v = row.values; // 1-indexed
+    const id_qr = cellText(v[1]);
+    const sku = cellText(v[2]);
+    const descripcion = cellText(v[3]);
+    const cantidad = cellText(v[4]);
+    const lote = cellText(v[5]);
+    const ubicacion = cellText(v[6]);
+    if ((sku === '' || sku === null) && (descripcion === '' || descripcion === null) && (ubicacion === '' || ubicacion === null)) {
+      return;
+    }
+    const item = {
+      id_qr: id_qr === null || id_qr === undefined ? '' : String(id_qr).trim(),
+      sku: sku === null || sku === undefined ? '' : String(sku).trim(),
+      descripcion: descripcion === null || descripcion === undefined ? '' : String(descripcion).trim(),
+      cantidad: (cantidad === null || cantidad === undefined || cantidad === '') ? '' : cantidad,
+      lote: lote === null || lote === undefined ? '' : String(lote).trim(),
+      ubicacion: ubicacion === null || ubicacion === undefined ? '' : String(ubicacion).trim(),
+    };
+    rows.push(item);
+  });
+  return rows;
+}
+
+export async function readExistenciasWorkbook(buffer) {
+  const wb = new ExcelJS.Workbook();
+  await wb.xlsx.load(buffer);
+  const ws = wb.worksheets[0];
+  const loteIndex = {};       // existencias OK (columna "EXISTENCIA OK")
+  const loteIndexMerma = {};  // columna "RECHAZADO/CADUCADO/DAÑADO", si el archivo la trae
+  let currentProducto = null;
+  let buf = [];
+  let headerSkipped = false;
+  let colMerma = null;    // índice de columna (1-based) de RECHAZADO/CADUCADO/DAÑADO, si existe
+  let colExistencia = 4;  // índice de columna (1-based) de la existencia OK (4 = formato antiguo sin columna de merma)
+
+  ws.eachRow({ includeEmpty: false }, (row) => {
+    const v = row.values;
+    const sku = cellText(v[1]);
+    const prod = cellText(v[2]);
+    const lote = cellText(v[3]);
+
+    if (!headerSkipped) {
+      headerSkipped = true;
+      if (normText(sku) === 'sku' || normText(prod) === 'producto') {
+        // Detecta si el archivo trae la columna RECHAZADO/CADUCADO/DAÑADO (formato nuevo,
+        // con 5 columnas) o el formato anterior (4 columnas, solo existencia).
+        const h4 = normText(cellText(v[4]));
+        const h5 = cellText(v[5]);
+        if (/rechazad|caducad|da[nñ]ad/.test(h4) && h5 !== undefined && h5 !== null && h5 !== '') {
+          colMerma = 4;
+          colExistencia = 5;
+        }
+        return;
+      }
+    }
+
+    const skuS = (sku === null || sku === undefined || sku === '') ? null : String(sku).trim();
+    const prodS = (prod === null || prod === undefined || prod === '') ? null : String(prod).trim();
+    const loteS = (lote === null || lote === undefined || lote === '') ? null : String(lote).trim();
+    const qty = cellText(v[colExistencia]);
+    const qtyN = (typeof qty === 'number') ? qty : 0;
+    const qtyMermaRaw = colMerma ? cellText(v[colMerma]) : 0;
+    const qtyMermaN = (typeof qtyMermaRaw === 'number') ? qtyMermaRaw : 0;
+
+    if (prodS && !skuS && !loteS) {
+      currentProducto = prodS;
+    } else if (loteS && loteS.toUpperCase() !== 'TOTALES' && !skuS) {
+      buf.push([loteS, qtyN, qtyMermaN]);
+    } else if (loteS && loteS.toUpperCase() === 'TOTALES' && skuS) {
+      buf.forEach(([l, q, qm]) => {
+        if (!loteIndex[l]) loteIndex[l] = [];
+        loteIndex[l].push({ sku: skuS, producto: currentProducto, existencia: q });
+        if (colMerma) {
+          if (!loteIndexMerma[l]) loteIndexMerma[l] = [];
+          loteIndexMerma[l].push({ sku: skuS, producto: currentProducto, existencia: qm });
+        }
+      });
+      buf = [];
+      currentProducto = null;
+    }
+  });
+  return { loteIndex, loteIndexMerma };
+}
+
+function colNumToLetter(n) {
+  let s = '';
+  while (n > 0) {
+    const m = (n - 1) % 26;
+    s = String.fromCharCode(65 + m) + s;
+    n = Math.floor((n - 1) / 26);
+  }
+  return s;
+}
+function colLetterToNum(s) {
+  let n = 0;
+  for (let i = 0; i < s.length; i++) n = n * 26 + (s.charCodeAt(i) - 64);
+  return n;
+}
+function parseRange(rangeStr) {
+  const [a, b] = rangeStr.split(':');
+  const ma = /^(\$?)([A-Z]+)(\$?)(\d+)$/.exec(a);
+  const mb = /^(\$?)([A-Z]+)(\$?)(\d+)$/.exec(b);
+  return {
+    minCol: colLetterToNum(ma[2]), minRow: parseInt(ma[4], 10),
+    maxCol: colLetterToNum(mb[2]), maxRow: parseInt(mb[4], 10),
+  };
+}
+function rangeToStr(minCol, minRow, maxCol, maxRow) {
+  return `${colNumToLetter(minCol)}${minRow}:${colNumToLetter(maxCol)}${maxRow}`;
+}
+
+// Ajusta, dentro de TODAS las fórmulas de la hoja, cualquier referencia que sea
+// EXTREMO FINAL de un rango (después de ":") y cuyo número de fila coincida
+// exactamente con oldEndRow, cambiándolo a newEndRow. Así se extienden sumas
+// y SUMIF cuyo rango debía cubrir renglones recién insertados.
+function extendRangeEnds(ws, oldEndRow, newEndRow) {
+  if (oldEndRow === newEndRow) return;
+  const re = new RegExp(`:(\\$?[A-Z]{1,3}\\$?)${oldEndRow}(?!\\d)`, 'g');
+  ws.eachRow({ includeEmpty: true }, (row) => {
+    row.eachCell({ includeEmpty: true }, (cell) => {
+      let formula = null;
+      if (cell.formula) formula = cell.formula;
+      else if (typeof cell.value === 'object' && cell.value && cell.value.formula) formula = cell.value.formula;
+      if (formula) {
+        const nf = formula.replace(re, (m, colPart) => `:${colPart}${newEndRow}`);
+        if (nf !== formula) cell.value = { formula: nf };
+      }
+    });
+  });
+}
+
+// Copia una fórmula de una fila origen a una fila destino, desplazando SOLO las
+// referencias de fila relativas (sin "$" antes del número de fila).
+function shiftFormulaRelativeRows(formula, deltaRows) {
+  return formula.replace(/(\$?)([A-Z]{1,3})(\$?)(\d+)/g, (m, d1, col, d2, rowStr) => {
+    if (d2 === '$') return m; // fila absoluta: no se mueve
+    const newRow = parseInt(rowStr, 10) + deltaRows;
+    return `${d1}${col}${d2}${newRow}`;
+  });
+}
+
+// Inserta `count` filas en blanco antes de `atRow`, preservando y desplazando
+// los merges existentes, copiando el estilo (y fórmulas, ajustadas) desde
+// `styleSourceRow` a cada fila nueva.
+function insertRowsPreservingFormat(ws, atRow, count, styleSourceRow) {
+  if (count <= 0) return;
+  const maxCol = Math.max(ws.columnCount || 1, 20);
+
+  // 1) Recolectar y desmergear rangos afectados
+  const merges = (ws.model && ws.model.merges) ? ws.model.merges.slice() : [];
+  const toRestore = [];
+  merges.forEach(rangeStr => {
+    const r = parseRange(rangeStr);
+    if (r.maxRow < atRow) return; // totalmente arriba: no se toca
+    ws.unMergeCells(rangeStr);
+    if (r.minRow >= atRow) {
+      // rango completo debajo del punto de inserción: se desplaza entero
+      toRestore.push({ minCol: r.minCol, minRow: r.minRow + count, maxCol: r.maxCol, maxRow: r.maxRow + count });
+    } else {
+      // rango que cruza el punto de inserción: se extiende para absorber las filas nuevas
+      toRestore.push({ minCol: r.minCol, minRow: r.minRow, maxCol: r.maxCol, maxRow: r.maxRow + count });
+    }
+  });
+
+  // 2) Insertar filas en blanco (desplaza valores/estilos existentes hacia abajo)
+  const blanks = new Array(count).fill([]);
+  ws.spliceRows(atRow, 0, ...blanks);
+
+  // 3) Restaurar merges desplazados/extendidos
+  toRestore.forEach(r => {
+    ws.mergeCells(rangeToStr(r.minCol, r.minRow, r.maxCol, r.maxRow));
+  });
+
+  // 4) Estilar y copiar fórmulas (ajustadas) en las filas nuevas, tomando como
+  //    plantilla la fila styleSourceRow (que en este punto ya pudo desplazarse
+  //    si estaba en o después de atRow).
+  const srcRowNum = (styleSourceRow >= atRow) ? styleSourceRow + count : styleSourceRow;
+  const srcRow = ws.getRow(srcRowNum);
+  for (let i = 0; i < count; i++) {
+    const dstRowNum = atRow + i;
+    const dstRow = ws.getRow(dstRowNum);
+    dstRow.height = srcRow.height;
+    for (let c = 1; c <= maxCol; c++) {
+      const srcCell = srcRow.getCell(c);
+      const dstCell = dstRow.getCell(c);
+      if (srcCell.style) dstCell.style = JSON.parse(JSON.stringify(srcCell.style));
+      let srcFormula = null;
+      if (srcCell.formula) srcFormula = srcCell.formula;
+      else if (typeof srcCell.value === 'object' && srcCell.value && srcCell.value.formula) srcFormula = srcCell.value.formula;
+      if (srcFormula) {
+        const delta = dstRowNum - srcRowNum;
+        dstCell.value = { formula: shiftFormulaRelativeRows(srcFormula, delta) };
+      }
+    }
+    dstRow.commit && dstRow.commit();
+  }
+}
+
+// Detecta en qué columna del detalle va el conteo FÍSICO: lee la fórmula de la
+// columna "FÍSICO" de la tabla de lotes (O8, normalmente =SUMIF(F:F,L8,H:H)) y
+// toma la columna del rango que se suma. Si no la encuentra, usa H.
+function detectFisicoCol(ws) {
+  try {
+    const r = CFG.LOTE_FIRST_ROW;
+    const fWms = formulaOf(ws.getCell(r, CFG.LOTE_COLS.existencia + 1));
+    const fFis = formulaOf(ws.getCell(r, CFG.LOTE_COLS.existencia + 2));
+    const sumCol = (f) => {
+      if (!f) return null;
+      let m = /SUMIFS\(\s*\$?([A-Z]{1,3})\$?\d*/i.exec(f);
+      if (m) return colLetterToNum(m[1].toUpperCase());
+      m = /SUMIF\(([^,]+),([^,]+),\s*\$?([A-Z]{1,3})/i.exec(f);
+      if (m) return colLetterToNum(m[3].toUpperCase());
+      return null;
+    };
+    const cw = sumCol(fWms), cf = sumCol(fFis);
+    if (cf && cf !== cw && cf <= 12) return cf;
+  } catch (e) { /* usa el valor por defecto */ }
+  return CFG.FISICO_COL_DEFAULT;
+}
+function formulaOf(cell) {
+  if (!cell) return null;
+  if (cell.formula) return cell.formula;
+  if (cell.value && typeof cell.value === 'object' && cell.value.formula) return cell.value.formula;
+  if (cell.value && typeof cell.value === 'object' && cell.value.sharedFormula) return null;
+  return null;
+}
+
+export async function generateCiclico(machoteBuffer, titulo, detailRows, loteRows, mermaRows, fechaConteo, nombreContador) {
+  const wb = new ExcelJS.Workbook();
+  await wb.xlsx.load(machoteBuffer.slice(0));
+  const ws = wb.worksheets[0];
+  const fisicoCol = detectFisicoCol(ws);
+
+  // Requisito: las filas 1 y 2 (títulos "CONTEO CICLICO", "4 PACK AAK", etc.)
+  // NUNCA se modifican. No se escribe ningún título ni encabezado ahí.
+
+  // --- B4 (Fecha de Conteo) y F4 (Contador): solo se escribe el valor, sin tocar
+  //     el borde/formato existente de la celda (que ya trae el machote). ---
+  if (fechaConteo) {
+    const fc = ws.getCell(CFG.FECHA_CELL.row, CFG.FECHA_CELL.col);
+    fc.value = fechaConteo;
+    fc.numFmt = 'mm-dd-yy';
+  }
+  if (nombreContador) {
+    ws.getCell(CFG.CONTADOR_CELL.row, CFG.CONTADOR_CELL.col).value = nombreContador;
+  }
+
+  let detailFirst = CFG.DETAIL_FIRST_ROW;
+  let detailLast = CFG.DETAIL_LAST_ROW_INITIAL;
+  let loteFirst = CFG.LOTE_FIRST_ROW;
+  let loteLast = CFG.LOTE_LAST_ROW_INITIAL;
+  let loteTotales = CFG.LOTE_TOTALES_ROW_INITIAL;
+  let mermaFirst = CFG.MERMA_FIRST_ROW;
+  let mermaLast = CFG.MERMA_LAST_ROW_INITIAL;
+  let mermaTotales = CFG.MERMA_TOTALES_ROW_INITIAL;
+  let almacenRow = CFG.ALMACEN_ROW_INITIAL;
+  let totalRow = CFG.TOTAL_ROW_INITIAL;
+
+  const warnings = [];
+
+  // --- FASE A: expandir la tabla LOTES/EXISTENCIAS OK si hay más de 10 lotes ---
+  const loteCapacityInicial = loteLast - loteFirst + 1;
+  if (loteRows.length > loteCapacityInicial) {
+    const extra = loteRows.length - loteCapacityInicial;
+    insertRowsPreservingFormat(ws, loteTotales, extra, loteLast);
+    const oldLoteLast = loteLast;
+    const oldDetailLast = detailLast;
+    loteLast += extra;
+    loteTotales += extra;
+    mermaFirst += extra;
+    mermaLast += extra;
+    mermaTotales += extra;
+    almacenRow += extra;
+    totalRow += extra;
+    detailLast += extra; // todo lo que estaba en/después de loteTotales se recorrió, incl. MERMA, ALMACÉN, TOTAL y el resto del detalle
+    // Ajustar fórmulas que referían el viejo límite de la tabla de lotes (fila de TOTALES, p.ej. M8:M17)
+    extendRangeEnds(ws, oldLoteLast, loteLast);
+    // Ajustar fórmulas (SUMIF de LOTES y MERMA, y la fila TOTAL) que referían el viejo límite de la tabla de detalle
+    extendRangeEnds(ws, oldDetailLast, detailLast);
+  }
+
+  // --- FASE B: expandir la tabla MERMA si hay más de 10 lotes con merma ---
+  const mermaCapacityInicial = mermaLast - mermaFirst + 1;
+  if (mermaRows.length > mermaCapacityInicial) {
+    const extra = mermaRows.length - mermaCapacityInicial;
+    insertRowsPreservingFormat(ws, mermaTotales, extra, mermaLast);
+    const oldMermaLast = mermaLast;
+    const oldDetailLast = detailLast;
+    mermaLast += extra;
+    mermaTotales += extra;
+    almacenRow += extra;
+    totalRow += extra;
+    detailLast += extra; // todo lo que estaba en/después de mermaTotales se recorrió, incl. ALMACÉN, TOTAL y el resto del detalle
+    // Ajustar fórmulas que referían el viejo límite de la tabla MERMA (fila de TOTALES, p.ej. M22:M31)
+    extendRangeEnds(ws, oldMermaLast, mermaLast);
+    // Ajustar fórmulas (SUMIF y la fila TOTAL) que referían el viejo límite de la tabla de detalle
+    extendRangeEnds(ws, oldDetailLast, detailLast);
+  }
+
+  // --- FASE C: expandir la tabla de detalle si hay más de 28 renglones ---
+  const detailCapacityActual = detailLast - detailFirst + 1;
+  let rowsExtended = 0;
+  if (detailRows.length > detailCapacityActual) {
+    const extra2 = detailRows.length - detailCapacityActual;
+    const insertAt = detailLast + 1;
+    insertRowsPreservingFormat(ws, insertAt, extra2, detailLast);
+    const oldDetailLast2 = detailLast;
+    detailLast += extra2;
+    totalRow += extra2; // la fila TOTAL (y todo lo que está debajo: Observaciones, pie de página) se recorre hacia abajo
+    extendRangeEnds(ws, oldDetailLast2, detailLast);
+    rowsExtended = extra2;
+  }
+
+  // --- Reparar la fórmula de "EXISTENCIAS ALMACÉN" (LOTES totales + MERMA totales):
+  //     sus referencias son celdas puntuales, no un rango, así que extendRangeEnds no
+  //     las toca; se reconstruye explícitamente con las filas de totales finales. ---
+  {
+    const almacenCell = ws.getCell(almacenRow, CFG.ALMACEN_COL);
+    const hasFormula = almacenCell.formula || (almacenCell.value && typeof almacenCell.value === 'object' && almacenCell.value.formula);
+    if (hasFormula) {
+      almacenCell.value = { formula: `+M${loteTotales}+M${mermaTotales}` };
+    }
+  }
+
+  // --- Reparar las fórmulas de TOTALES de la tabla MERMA (M/N/O): a diferencia de la
+  //     tabla LOTES (cuyo rango siempre empieza en la fila 8, que nunca se mueve), el
+  //     rango de la tabla MERMA empieza en mermaFirst, que SÍ se recorre hacia abajo
+  //     cuando la tabla LOTES crece (FASE A). extendRangeEnds solo ajusta el final del
+  //     rango, así que aquí se reconstruyen completas (inicio y final) para evitar que
+  //     queden apuntando a las filas equivocadas. ---
+  {
+    const mermaTotalsCols = [CFG.LOTE_COLS.existencia, CFG.LOTE_COLS.existencia + 1, CFG.LOTE_COLS.existencia + 2]; // M, N, O
+    mermaTotalsCols.forEach((col) => {
+      const cell = ws.getCell(mermaTotales, col);
+      const hasFormula = cell.formula || (cell.value && typeof cell.value === 'object' && cell.value.formula);
+      if (hasFormula) {
+        const colLetter = String.fromCharCode(64 + col); // 13->M, 14->N, 15->O
+        cell.value = { formula: `SUM(${colLetter}${mermaFirst}:${colLetter}${mermaLast})` };
+      }
+    });
+  }
+
+  // --- Columna Tarima: numeración consecutiva (1, 2, 3...) para cada renglón que se rellena ---
+  detailRows.forEach((item, i) => {
+    const r = detailFirst + i;
+    if (r > detailLast) return;
+    ws.getCell(r, CFG.DETAIL_COLS.tarima).value = i + 1;
+  });
+
+  // --- Tabla principal: Id QR, Clave, Descripción, Cantidad, Lote, Ubicación ---
+  detailRows.forEach((item, i) => {
+    const r = detailFirst + i;
+    if (r > detailLast) return; // seguridad
+    ws.getCell(r, CFG.DETAIL_COLS.id_qr).value = item.id_qr || null;
+    ws.getCell(r, CFG.DETAIL_COLS.sku).value = item.sku || null;
+    ws.getCell(r, CFG.DETAIL_COLS.descripcion).value = item.descripcion || null;
+    ws.getCell(r, CFG.DETAIL_COLS.cantidad).value = (item.cantidad !== '' && item.cantidad !== null && item.cantidad !== undefined) ? item.cantidad : null;
+    ws.getCell(r, CFG.DETAIL_COLS.lote).value = item.lote || null;
+    ws.getCell(r, CFG.DETAIL_COLS.ubicacion).value = item.ubicacion || null;
+    // NUEVO: conteo físico capturado desde el celular y observaciones
+    if (item.fisico !== null && item.fisico !== undefined && item.fisico !== '') {
+      ws.getCell(r, fisicoCol).value = Number(item.fisico);
+    }
+    if (item.obs) ws.getCell(r, CFG.OBS_COL).value = item.obs;
+  });
+
+  // --- Columna I (Comentarios/Observaciones): por defecto NO se toca. Se deja tal cual
+  //     viene en el machote — renglón por renglón, sin combinar celdas, con sus bordes
+  //     originales. Si en algún momento se necesita volver a combinarla en una sola
+  //     celda, activa CFG.OBS_MERGE_ENABLED. ---
+  if (CFG.OBS_MERGE_ENABLED) {
+    const obsCol = CFG.OBS_COL;
+    const obsTop = CFG.OBS_INCLUDE_HEADER_ROW ? CFG.OBS_HEADER_ROW : detailFirst;
+    // Conservar el texto del encabezado si existe, para no perderlo al combinar.
+    const headerCell = CFG.OBS_INCLUDE_HEADER_ROW ? ws.getCell(CFG.OBS_HEADER_ROW, obsCol) : null;
+    const headerValue = headerCell ? headerCell.value : null;
+
+    // Desmerge CUALQUIER combinación existente que se cruce con la columna de Observaciones
+    // dentro de este rango de filas, aunque abarque otras columnas. Sin esto, mergeCells
+    // puede fallar en silencio.
+    const merges = (ws.model && ws.model.merges) ? ws.model.merges.slice() : [];
+    merges.forEach(rangeStr => {
+      const r = parseRange(rangeStr);
+      const colOverlap = obsCol >= r.minCol && obsCol <= r.maxCol;
+      const rowOverlap = !(r.maxRow < obsTop || r.minRow > detailLast);
+      if (colOverlap && rowOverlap) {
+        try { ws.unMergeCells(rangeStr); } catch (e) { /* ya estaba deshecha */ }
+      }
+    });
+
+    // Limpiar valores residuales de las celdas que quedarán "debajo" de la combinación
+    // (mergeCells requiere que solo la celda ancla conserve el valor).
+    for (let r = obsTop; r <= detailLast; r++) {
+      if (r === obsTop) continue;
+      ws.getCell(r, obsCol).value = null;
+    }
+    if (headerCell) headerCell.value = headerValue;
+
+    try {
+      ws.mergeCells(rangeToStr(obsCol, obsTop, obsCol, detailLast));
+    } catch (e) {
+      warnings.push(`'${titulo}': no se pudo combinar la columna de Observaciones automáticamente (${e.message}); revísala manualmente en el archivo generado.`);
+    }
+  }
+
+  // --- Tabla LOTES / EXISTENCIAS OK: columna L (lote), columna M (existencia) ---
+  const loteCapacityFinal = loteLast - loteFirst + 1;
+  const lotesTruncated = loteRows.length > loteCapacityFinal;
+  loteRows.slice(0, loteCapacityFinal).forEach(([lote, existencia], i) => {
+    const r = loteFirst + i;
+    ws.getCell(r, CFG.LOTE_COLS.lote).value = lote;
+    ws.getCell(r, CFG.LOTE_COLS.existencia).value = existencia;
+    // N (WMS), O (FÍSICO) y P (DIFERENCIA) conservan su fórmula original del machote.
+  });
+
+  // --- Tabla MERMA: columna L (lote), columna M (RECHAZADO/CADUCADO/DAÑADO) ---
+  const mermaCapacityFinal = mermaLast - mermaFirst + 1;
+  const mermaTruncated = mermaRows.length > mermaCapacityFinal;
+  mermaRows.slice(0, mermaCapacityFinal).forEach(([lote, existencia], i) => {
+    const r = mermaFirst + i;
+    ws.getCell(r, CFG.LOTE_COLS.lote).value = lote;
+    ws.getCell(r, CFG.LOTE_COLS.existencia).value = existencia;
+    // N (WMS), O (REGISTRO) conservan su fórmula original del machote.
+  });
+
+  if (rowsExtended > 0) {
+    warnings.push(`'${titulo}': se agregaron ${rowsExtended} fila(s) extra para dar cabida a ${detailRows.length} renglón(es).`);
+  }
+  if (loteRows.length > loteCapacityInicial) {
+    warnings.push(`'${titulo}': la tabla LOTES/EXISTENCIAS se expandió para dar cabida a los ${loteRows.length} lotes distintos, respetando la fila de totales.`);
+  }
+  if (lotesTruncated) {
+    warnings.push(`'${titulo}': no fue posible ubicar todos los lotes en la tabla LOTES/EXISTENCIAS (${loteRows.length}); revisa el archivo generado.`);
+  }
+  if (mermaRows.length > mermaCapacityInicial) {
+    warnings.push(`'${titulo}': la tabla MERMA se expandió para dar cabida a los ${mermaRows.length} lotes con merma, respetando la fila de totales.`);
+  }
+  if (mermaTruncated) {
+    warnings.push(`'${titulo}': no fue posible ubicar todos los lotes en la tabla MERMA (${mermaRows.length}); revisa el archivo generado.`);
+  }
+
+  const arrayBuffer = await wb.xlsx.writeBuffer();
+  return { buffer: arrayBuffer, warnings };
+}
+
+// ---------------------------------------------------------------------
+// Exportar el plan del mes a Excel (Programa de Conteos + Catálogo ABC + KPI)
+// ---------------------------------------------------------------------
+export async function exportarPlan({ mes, conteos, catalogo, evaluar, kpi, abc }) {
+  const wb = new ExcelJS.Workbook();
+  const head = (ws, cols) => {
+    ws.columns = cols.map(c => ({ header: c[0], key: c[1], width: c[2] || 14 }));
+    const h = ws.getRow(1);
+    h.font = { bold: true, color: { argb: 'FFFFFFFF' } };
+    h.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF1F5FA8' } };
+    ws.views = [{ state: 'frozen', ySplit: 1 }];
+  };
+  const ws = wb.addWorksheet('Programa de Conteos');
+  head(ws, [['Día', 'dia', 6], ['Fecha', 'fecha', 12], ['Sem.', 'sem', 6], ['Código', 'sku', 16], ['Producto', 'producto', 38], ['Clase', 'clase', 7], ['Exist. base', 'base'], ['Exist. WMS al conteo', 'wms'], ['Conteo físico', 'fisico'], ['Diferencia', 'dif'], ['% Exactitud', 'exact'], ['Estatus', 'estatus', 20], ['Causa raíz', 'causa', 26], ['Responsable', 'responsable', 18], ['Observaciones / Reconteo', 'obs', 30], ['Origen', 'origen', 12]]);
+  for (const c of conteos) {
+    const e = evaluar(c, abc);
+    const row = ws.addRow({ ...c, fecha: c.fecha, dif: e.dif, exact: e.exact, estatus: e.estatus, wms: c.wms === '' ? null : c.wms, fisico: c.fisico === '' ? null : c.fisico });
+    row.getCell('exact').numFmt = '0.0%';
+    if (e.estatus === 'Fuera de tolerancia') row.getCell('estatus').font = { color: { argb: 'FFC0392B' }, bold: true };
+  }
+  ws.autoFilter = { from: 'A1', to: 'P1' };
+
+  const wc = wb.addWorksheet('Catálogo ABC');
+  head(wc, [['#', 'rank', 5], ['Código', 'sku', 16], ['Producto', 'producto', 38], ['Existencia base', 'base'], ['% partic.', 'part'], ['% acumulado', 'acum'], ['Clase', 'clase', 7], ['Conteos/mes', 'conteosMes'], ['Programados', 'prog'], ['Ejecutados', 'ejec']]);
+  for (const c of catalogo) {
+    const mine = conteos.filter(x => x.sku === c.sku);
+    const r = wc.addRow({ ...c, prog: mine.length, ejec: mine.filter(x => x.fisico !== null && x.fisico !== '' && x.fisico !== undefined).length });
+    r.getCell('part').numFmt = '0.00%'; r.getCell('acum').numFmt = '0.00%';
+  }
+
+  const wk = wb.addWorksheet('Tablero KPI');
+  wk.columns = [{ width: 46 }, { width: 16 }];
+  [['TABLERO — ' + mes, ''], ['Conteos programados', kpi.prog], ['Conteos ejecutados', kpi.ejec], ['% cumplimiento', kpi.cumpl], ['ERI por registro', kpi.eriReg], ['ERI por pieza', kpi.eriPza], ['Exactos', kpi.exactos], ['Dentro de tolerancia', kpi.dentro], ['Fuera de tolerancia', kpi.fuera], ['Vencidos sin contar', kpi.vencidos]]
+    .forEach((r, i) => { const row = wk.addRow(r); if (i === 0) row.font = { bold: true, size: 14 }; if ([3, 4, 5].includes(i)) row.getCell(2).numFmt = '0.0%'; });
+  return wb.xlsx.writeBuffer();
+}
+
+export function readFileAsArrayBuffer(file) {
+  return new Promise((resolve, reject) => {
+    const r = new FileReader();
+    r.onload = () => resolve(r.result);
+    r.onerror = () => reject(r.error);
+    r.readAsArrayBuffer(file);
+  });
+}

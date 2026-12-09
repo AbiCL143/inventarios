@@ -1,0 +1,780 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Conciliación de Merma</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+  :root{
+    --paper:#F4F1E9;
+    --paper-2:#EAE5D8;
+    --ink:#1E2430;
+    --ink-soft:#4A5162;
+    --navy:#1E2A3D;
+    --navy-2:#2B3A52;
+    --stamp-red:#B5382F;
+    --stamp-red-dark:#8C2A23;
+    --amber:#C9862F;
+    --line:#D8D2C0;
+    --ok-green:#3F6B4B;
+  }
+  *{box-sizing:border-box;}
+  html,body{margin:0;padding:0;}
+  body{
+    background:var(--paper);
+    color:var(--ink);
+    font-family:'IBM Plex Sans', sans-serif;
+    min-height:100vh;
+    background-image:
+      radial-gradient(circle at 1px 1px, rgba(30,36,48,0.06) 1px, transparent 0);
+    background-size: 22px 22px;
+  }
+  .wrap{max-width:980px;margin:0 auto;padding:40px 24px 80px;}
+
+  /* Header / masthead */
+  .masthead{
+    display:flex; align-items:flex-end; justify-content:space-between;
+    border-bottom:3px solid var(--ink);
+    padding-bottom:18px; margin-bottom:6px;
+  }
+  .masthead-left .eyebrow{
+    font-family:'IBM Plex Mono', monospace;
+    font-size:11px; letter-spacing:.18em; text-transform:uppercase;
+    color:var(--stamp-red); font-weight:600; margin-bottom:6px;
+  }
+  .masthead-left h1{
+    font-size:32px; margin:0; font-weight:700; letter-spacing:-0.01em;
+  }
+  .masthead-left .sub{
+    color:var(--ink-soft); font-size:14px; margin-top:6px; max-width:520px; line-height:1.5;
+  }
+  .folio{
+    font-family:'IBM Plex Mono', monospace;
+    text-align:right; font-size:11px; color:var(--ink-soft);
+    line-height:1.6; white-space:nowrap;
+  }
+  .folio b{color:var(--ink); font-size:12px;}
+
+  /* Upload section */
+  .section{margin-top:34px;}
+  .section-title{
+    font-family:'IBM Plex Mono', monospace;
+    font-size:12px; letter-spacing:.12em; text-transform:uppercase;
+    color:var(--ink-soft); margin-bottom:12px;
+    display:flex; align-items:center; gap:10px;
+  }
+  .section-title .num{
+    width:20px; height:20px; border-radius:50%; background:var(--navy); color:var(--paper);
+    display:inline-flex; align-items:center; justify-content:center; font-size:11px;
+  }
+
+  .dropzones{display:grid; grid-template-columns:1fr 1fr; gap:18px;}
+  @media (max-width:680px){ .dropzones{grid-template-columns:1fr;} }
+
+  .dropzone{
+    border:2px dashed var(--line);
+    background:rgba(255,255,255,0.5);
+    border-radius:4px;
+    padding:22px 20px;
+    position:relative;
+    transition:border-color .18s ease, background .18s ease;
+    cursor:pointer;
+  }
+  .dropzone:hover{border-color:var(--navy);}
+  .dropzone.has-file{
+    border-style:solid; border-color:var(--ok-green); background:rgba(63,107,75,0.06);
+  }
+  .dropzone.drag-over{border-color:var(--stamp-red); background:rgba(181,56,47,0.06);}
+  .dropzone input{position:absolute; inset:0; opacity:0; cursor:pointer; width:100%; height:100%;}
+  .dz-label{
+    font-size:11px; letter-spacing:.1em; text-transform:uppercase; color:var(--ink-soft);
+    font-family:'IBM Plex Mono', monospace; margin-bottom:8px; display:block;
+  }
+  .dz-filename{font-weight:600; font-size:14.5px; word-break:break-all;}
+  .dz-hint{font-size:12.5px; color:var(--ink-soft); margin-top:4px;}
+  .dz-check{
+    position:absolute; top:14px; right:14px; width:22px; height:22px;
+    border-radius:50%; background:var(--ok-green); color:#fff; font-size:13px;
+    display:none; align-items:center; justify-content:center;
+  }
+  .dropzone.has-file .dz-check{display:flex;}
+
+  /* Process button */
+  .actions{margin-top:26px; display:flex; align-items:center; gap:16px; flex-wrap:wrap;}
+  button.primary{
+    font-family:'IBM Plex Mono', monospace;
+    background:var(--navy); color:var(--paper); border:none;
+    padding:14px 28px; font-size:13px; letter-spacing:.08em; text-transform:uppercase;
+    border-radius:2px; cursor:pointer; font-weight:600;
+    transition:background .15s ease, transform .1s ease;
+  }
+  button.primary:hover:not(:disabled){background:var(--navy-2);}
+  button.primary:active:not(:disabled){transform:translateY(1px);}
+  button.primary:disabled{background:#B8B3A2; cursor:not-allowed;}
+  .status-line{font-family:'IBM Plex Mono', monospace; font-size:12.5px; color:var(--ink-soft);}
+  .status-line.error{color:var(--stamp-red); font-weight:600;}
+
+  /* Results */
+  .results{margin-top:8px; display:none;}
+  .results.show{display:block;}
+
+  .stamp-banner{
+    position:relative; border:3px solid var(--stamp-red); color:var(--stamp-red-dark);
+    padding:16px 20px; margin-bottom:22px; transform:rotate(-0.4deg);
+    font-family:'IBM Plex Mono', monospace; background:rgba(181,56,47,0.05);
+  }
+  .stamp-banner .title{font-size:18px; font-weight:700; letter-spacing:.06em; text-transform:uppercase;}
+  .stamp-banner .desc{font-size:12.5px; color:var(--ink-soft); margin-top:4px; font-family:'IBM Plex Sans',sans-serif;}
+
+  .cards{display:grid; grid-template-columns:repeat(5,1fr); gap:14px; margin-bottom:24px;}
+  @media (max-width:900px){ .cards{grid-template-columns:repeat(3,1fr);} }
+  @media (max-width:780px){ .cards{grid-template-columns:1fr 1fr;} }
+  .card{
+    background:#fff; border:1px solid var(--line); border-radius:3px; padding:16px;
+    border-top:3px solid var(--navy);
+  }
+  .card.alert{border-top-color:var(--stamp-red);}
+  .card .num{font-family:'IBM Plex Mono', monospace; font-size:26px; font-weight:600; color:var(--ink);}
+  .card .lbl{font-size:11.5px; color:var(--ink-soft); margin-top:4px; line-height:1.3;}
+
+  .download-row{
+    display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:14px;
+    background:var(--navy); color:var(--paper); padding:20px 22px; border-radius:3px; margin-bottom:26px;
+  }
+  .download-row .dl-text b{display:block; font-size:15px; margin-bottom:3px;}
+  .download-row .dl-text span{font-size:12.5px; color:#C7CEDA; font-family:'IBM Plex Mono', monospace;}
+  a.download-btn{
+    font-family:'IBM Plex Mono', monospace;
+    background:var(--amber); color:var(--navy); text-decoration:none;
+    padding:12px 22px; border-radius:2px; font-weight:700; font-size:13px;
+    letter-spacing:.05em; text-transform:uppercase; white-space:nowrap;
+  }
+  a.download-btn:hover{background:#d99a48;}
+
+  .issues{
+    background:#fff; border:1px solid var(--line); border-radius:3px; overflow:hidden;
+  }
+  .issues h3{
+    margin:0; padding:14px 18px; font-size:13px; border-bottom:1px solid var(--line);
+    background:var(--paper-2); font-family:'IBM Plex Mono', monospace; letter-spacing:.04em;
+    text-transform:uppercase; color:var(--stamp-red-dark);
+  }
+  table.issues-table{width:100%; border-collapse:collapse; font-size:13px;}
+  table.issues-table th, table.issues-table td{
+    padding:9px 16px; text-align:left; border-bottom:1px solid var(--paper-2);
+  }
+  table.issues-table th{
+    font-family:'IBM Plex Mono', monospace; font-size:10.5px; text-transform:uppercase;
+    letter-spacing:.06em; color:var(--ink-soft);
+  }
+  table.issues-table td{font-family:'IBM Plex Mono', monospace; font-size:12.5px;}
+  .issues-empty{padding:18px; font-size:13px; color:var(--ink-soft);}
+
+  footer{margin-top:50px; text-align:center; font-size:11.5px; color:var(--ink-soft); font-family:'IBM Plex Mono',monospace;}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <div class="masthead">
+    <div class="masthead-left">
+      <div class="eyebrow">Control de Inventario &middot; Calidad</div>
+      <h1>Conciliación de Merma</h1>
+      <div class="sub">Descuenta lo reportado en el envío de PNC/Calidad contra el registro interno de mermas de inventario, por SKU y lote.</div>
+    </div>
+    <div class="folio">
+      FOLIO: <b id="folioNum">—</b><br>
+      FECHA: <b id="folioDate">—</b>
+    </div>
+  </div>
+
+  <div class="section">
+    <div class="section-title"><span class="num">1</span> Cargar archivos</div>
+    <div class="dropzones">
+      <div class="dropzone" id="dz-merma">
+        <input type="file" id="file-merma" accept=".xlsx,.xls">
+        <span class="dz-check">✓</span>
+        <span class="dz-label">Archivo interno</span>
+        <div class="dz-filename" id="fn-merma">Merma_Inventarios.xlsx</div>
+        <div class="dz-hint" id="hint-merma">Hoja "merma": Fecha, Sku, Descripción, Lote, Cantidad</div>
+      </div>
+      <div class="dropzone" id="dz-envio">
+        <input type="file" id="file-envio" accept=".xlsx,.xls">
+        <span class="dz-check">✓</span>
+        <span class="dz-label">Envío de Calidad</span>
+        <div class="dz-filename" id="fn-envio">Envio_de_merma.xlsx</div>
+        <div class="dz-hint" id="hint-envio">Hoja "GENERAL": Código, Piezas, Producto, Lote</div>
+      </div>
+    </div>
+  </div>
+
+  <div class="section">
+    <div class="section-title"><span class="num">2</span> Procesar</div>
+    <div class="actions">
+      <button class="primary" id="btnProcess" disabled>Procesar conciliación</button>
+      <span class="status-line" id="statusLine"></span>
+    </div>
+  </div>
+
+  <div class="section results" id="results">
+    <div class="section-title"><span class="num">3</span> Resultado</div>
+
+    <div class="stamp-banner">
+      <div class="title">✓ Descontado</div>
+      <div class="desc" id="stampDesc"></div>
+    </div>
+
+    <div class="cards" id="cards"></div>
+
+    <div class="download-row">
+      <div class="dl-text">
+        <b>Reporte_Conciliacion_Merma.xlsx</b>
+        <span>5 hojas &middot; marcado, descuento, envío PNC, lotes no capturados, resumen</span>
+      </div>
+      <a href="#" id="downloadBtn" class="download-btn">Descargar Excel</a>
+    </div>
+
+    <div class="issues">
+      <h3>Sin coincidencia suficiente en mermas</h3>
+      <div id="issuesBody"></div>
+    </div>
+  </div>
+
+  <footer>Procesamiento 100% local en tu navegador — los archivos no se envían a ningún servidor.</footer>
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/exceljs/4.4.0/exceljs.min.js"></script>
+<script>
+(function(){
+
+  /* ---------------------------------------------------------------------
+   * Helpers: normalization / matching keys
+   * ------------------------------------------------------------------- */
+  function normText(v){
+    if (v === null || v === undefined) return '';
+    if (v instanceof Date) return v.toISOString();
+    return String(v).normalize('NFD').replace(/[\u0300-\u036f]/g,'')
+      .toUpperCase().trim().replace(/\s+/g,' ');
+  }
+  function normLote(v){
+    if (v === null || v === undefined) return '';
+    if (typeof v === 'number') return Number.isInteger(v) ? String(v) : String(v);
+    return normText(v);
+  }
+  function keyOf(sku, lote){ return normText(sku) + '||' + normLote(lote); }
+  function cellText(cell){
+    if (!cell) return null;
+    let v = cell.value;
+    if (v && typeof v === 'object' && 'result' in v) v = v.result; // formula cell
+    if (v && typeof v === 'object' && 'richText' in v) v = v.richText.map(t=>t.text).join('');
+    if (v && typeof v === 'object' && v.text) v = v.text;
+    return v;
+  }
+  function asNumber(v){
+    if (v === null || v === undefined || v === '') return 0;
+    const n = Number(v);
+    return isNaN(n) ? 0 : n;
+  }
+  function asDate(v){
+    if (v instanceof Date) return v;
+    return null;
+  }
+
+  /* ---------------------------------------------------------------------
+   * Sheet detection + parsing
+   * ------------------------------------------------------------------- */
+  function findHeaderRow(ws, requiredTokens, maxScan){
+    maxScan = Math.min(maxScan || 20, ws.rowCount || 20);
+    for (let r = 1; r <= maxScan; r++){
+      const row = ws.getRow(r);
+      const found = new Set();
+      row.eachCell({includeEmpty:false}, (cell) => {
+        const t = normText(cellText(cell));
+        requiredTokens.forEach(tok => { if (t === tok) found.add(tok); });
+      });
+      if (requiredTokens.every(t => found.has(t))) return r;
+    }
+    return -1;
+  }
+
+  function colMapFromHeaderRow(ws, headerRowNum, tokenToField){
+    const row = ws.getRow(headerRowNum);
+    const map = {};
+    row.eachCell({includeEmpty:false}, (cell, colNumber) => {
+      const t = normText(cellText(cell));
+      if (tokenToField[t]) map[tokenToField[t]] = colNumber;
+    });
+    return map;
+  }
+
+  function parseMermaWorkbook(workbook){
+    const tokenToField = {
+      'FECHA':'fecha', 'SKU':'sku', 'DESCRIPCION':'descripcion',
+      'LOTE':'lote', 'CANTIDAD':'cantidad'
+    };
+    const required = ['SKU','LOTE','CANTIDAD'];
+    let target = null, headerRowNum = -1;
+
+    let preferred = workbook.worksheets.find(ws => normText(ws.name) === 'MERMA');
+    const candidates = preferred ? [preferred, ...workbook.worksheets.filter(w=>w!==preferred)] : workbook.worksheets;
+
+    for (const ws of candidates){
+      const hr = findHeaderRow(ws, required, 10);
+      if (hr > 0){ target = ws; headerRowNum = hr; break; }
+    }
+    if (!target) throw new Error('No se encontró en el archivo de mermas una hoja con columnas Sku, Lote y Cantidad.');
+
+    const colMap = colMapFromHeaderRow(target, headerRowNum, tokenToField);
+    ['sku','lote','cantidad'].forEach(f => { if (!colMap[f]) throw new Error('Faltan columnas requeridas en la hoja de mermas ("'+f+'").'); });
+
+    const out = [];
+    for (let r = headerRowNum + 1; r <= target.rowCount; r++){
+      const row = target.getRow(r);
+      const sku = cellText(row.getCell(colMap.sku));
+      const lote = cellText(row.getCell(colMap.lote));
+      const cantidad = cellText(row.getCell(colMap.cantidad));
+      if ((sku === null || sku === '') && (lote === null || lote === '')) continue;
+      out.push({
+        fecha: colMap.fecha ? asDate(cellText(row.getCell(colMap.fecha))) : null,
+        sku: sku,
+        descripcion: colMap.descripcion ? cellText(row.getCell(colMap.descripcion)) : '',
+        lote: lote,
+        cantidad: asNumber(cantidad)
+      });
+    }
+    return out;
+  }
+
+  function parseEnvioWorkbook(workbook){
+    const tokenToField = {
+      'CODIGO':'sku', 'PIEZAS':'cantidad', 'PRODUCTO':'descripcion',
+      'PRESENTACION':'presentacion', 'LOTE':'lote', 'MOTIVO':'motivo',
+      'OBSERVACIONES':'observaciones'
+    };
+    const required = ['CODIGO','PIEZAS','LOTE'];
+    let target = null, headerRowNum = -1;
+
+    let preferred = workbook.worksheets.find(ws => normText(ws.name) === 'GENERAL');
+    const candidates = preferred ? [preferred, ...workbook.worksheets.filter(w=>w!==preferred)] : workbook.worksheets;
+
+    for (const ws of candidates){
+      const hr = findHeaderRow(ws, required, 25);
+      if (hr > 0){ target = ws; headerRowNum = hr; break; }
+    }
+    if (!target) throw new Error('No se encontró en el archivo de envío una hoja con columnas Código, Piezas y Lote (se esperaba la hoja "GENERAL").');
+
+    const colMap = colMapFromHeaderRow(target, headerRowNum, tokenToField);
+    ['sku','cantidad','lote'].forEach(f => { if (!colMap[f]) throw new Error('Faltan columnas requeridas en la hoja de envío ("'+f+'").'); });
+
+    const out = [];
+    for (let r = headerRowNum + 1; r <= target.rowCount; r++){
+      const row = target.getRow(r);
+      const sku = cellText(row.getCell(colMap.sku));
+      const lote = cellText(row.getCell(colMap.lote));
+      if ((sku === null || sku === '') && (lote === null || lote === '')) continue;
+      out.push({
+        persona: cellText(row.getCell(1)),
+        sku: sku,
+        cantidad: asNumber(cellText(row.getCell(colMap.cantidad))),
+        descripcion: colMap.descripcion ? cellText(row.getCell(colMap.descripcion)) : '',
+        presentacion: colMap.presentacion ? cellText(row.getCell(colMap.presentacion)) : '',
+        lote: lote,
+        motivo: colMap.motivo ? cellText(row.getCell(colMap.motivo)) : '',
+        observaciones: colMap.observaciones ? cellText(row.getCell(colMap.observaciones)) : ''
+      });
+    }
+    return out;
+  }
+
+  /* ---------------------------------------------------------------------
+   * Matching engine (FIFO consumption by fecha, per sku+lote)
+   * ------------------------------------------------------------------- */
+  function reconcile(mermaRaw, envioRaw){
+    const merma = mermaRaw.map((m, idx) => ({
+      idx, fecha: m.fecha, sku: m.sku, descripcion: m.descripcion, lote: m.lote,
+      cantidad: m.cantidad, remaining: m.cantidad, touched: false,
+      key: keyOf(m.sku, m.lote)
+    }));
+
+    const mermaByKey = new Map();
+    merma.forEach(e => {
+      if (!mermaByKey.has(e.key)) mermaByKey.set(e.key, []);
+      mermaByKey.get(e.key).push(e);
+    });
+    mermaByKey.forEach(arr => {
+      arr.sort((a,b) => {
+        const da = a.fecha ? a.fecha.getTime() : Infinity;
+        const db = b.fecha ? b.fecha.getTime() : Infinity;
+        if (da !== db) return da - db;
+        return a.idx - b.idx;
+      });
+    });
+
+    const envioGroups = new Map();
+    envioRaw.forEach(r => {
+      const k = keyOf(r.sku, r.lote);
+      if (!envioGroups.has(k)) envioGroups.set(k, { sku:r.sku, lote:r.lote, descripcion:r.descripcion, total:0 });
+      const g = envioGroups.get(k);
+      g.total += r.cantidad;
+    });
+
+    // Rows are consumed whole (atomically): once a captured row is used to
+    // cover part of a shipment, the entire row is discounted - never split
+    // into a partial remainder. This can make the matched total slightly
+    // overshoot the shipped quantity (a small over-capture in the original
+    // record); that difference is reported, not left behind as a phantom
+    // partial-quantity row.
+    const keyLeftover = new Map();
+    envioGroups.forEach((g, k) => {
+      let remaining = g.total;
+      const matches = mermaByKey.get(k) || [];
+      for (const entry of matches){
+        if (remaining <= 0) break;
+        if (entry.remaining <= 0) continue;
+        const take = entry.remaining;
+        entry.remaining = 0;
+        entry.touched = true;
+        remaining -= take;
+      }
+      g.leftover = remaining; // >0: deficit (not enough merma captured) · <0: matched rows overshot the shipped qty
+      g.matchesFound = matches.length;
+      keyLeftover.set(k, g.leftover);
+    });
+
+    return { merma, envioGroups, keyLeftover };
+  }
+
+  /* ---------------------------------------------------------------------
+   * Workbook building
+   * ------------------------------------------------------------------- */
+  const COLORS = {
+    headerFill: 'FF1E2A3D',
+    headerFont: 'FFF4F1E9',
+    stampFill: 'FFB5382F',
+    stampFont: 'FFFFFFFF',
+    flagFill: 'FFEFD9B0',
+    flagFont: 'FF5A3A0A',
+    zebra: 'FFF7F5EF'
+  };
+  const BASE_FONT = { name: 'Arial', size: 10 };
+
+  function styleHeaderRow(row){
+    row.eachCell(cell => {
+      cell.font = { name:'Arial', size:10, bold:true, color:{argb:COLORS.headerFont} };
+      cell.fill = { type:'pattern', pattern:'solid', fgColor:{argb:COLORS.headerFill} };
+      cell.alignment = { vertical:'middle', horizontal:'left' };
+      cell.border = { bottom: { style:'thin', color:{argb:'FF000000'} } };
+    });
+    row.height = 20;
+  }
+
+  function addMermaSheet(wb, name, entries, opts){
+    opts = opts || {};
+    const ws = wb.addWorksheet(name, { views:[{state:'frozen', ySplit:1}] });
+    ws.columns = [
+      { header:'Fecha', key:'fecha', width:13 },
+      { header:'Sku', key:'sku', width:18 },
+      { header:'Descripcion', key:'descripcion', width:42 },
+      { header:'Lote', key:'lote', width:18 },
+      { header:'Cantidad', key:'cantidad', width:12 }
+    ];
+    styleHeaderRow(ws.getRow(1));
+    entries.forEach((e) => {
+      const row = ws.addRow({
+        fecha: e.fecha || null,
+        sku: e.sku,
+        descripcion: e.descripcion,
+        lote: e.lote,
+        cantidad: opts.useRemaining ? e.remaining : e.cantidad
+      });
+      row.font = BASE_FONT;
+      row.getCell('fecha').numFmt = 'dd/mm/yyyy';
+      row.getCell('cantidad').numFmt = '#,##0';
+      row.getCell('cantidad').alignment = { horizontal:'right' };
+      if (opts.markTouched && e.touched){
+        row.eachCell(cell => {
+          cell.fill = { type:'pattern', pattern:'solid', fgColor:{argb:COLORS.stampFill} };
+          cell.font = { name:'Arial', size:10, bold:true, color:{argb:COLORS.stampFont} };
+        });
+      }
+    });
+    ws.autoFilter = { from:'A1', to:'E1' };
+    return ws;
+  }
+
+  function addEnvioSheet(wb, envioRaw, keyLeftover){
+    const ws = wb.addWorksheet('Envio PNC', { views:[{state:'frozen', ySplit:1}] });
+    ws.columns = [
+      { header:'Persona', key:'persona', width:14 },
+      { header:'Sku', key:'sku', width:18 },
+      { header:'Cantidad', key:'cantidad', width:11 },
+      { header:'Descripcion', key:'descripcion', width:34 },
+      { header:'Presentacion', key:'presentacion', width:14 },
+      { header:'Lote', key:'lote', width:18 },
+      { header:'Motivo', key:'motivo', width:26 },
+      { header:'Observaciones', key:'observaciones', width:18 },
+      { header:'Conciliacion', key:'conciliacion', width:34 }
+    ];
+    styleHeaderRow(ws.getRow(1));
+    envioRaw.forEach(r => {
+      const k = keyOf(r.sku, r.lote);
+      const leftover = keyLeftover.get(k) || 0;
+      let nota;
+      if (leftover > 0) nota = 'Sin coincidencia suficiente en mermas (faltan ' + leftover + ')';
+      else if (leftover < 0) nota = 'Descontado de mermas (el/los registro(s) completo(s) sumaban ' + (-leftover) + ' pieza(s) más que lo enviado)';
+      else nota = 'Descontado de mermas';
+      const row = ws.addRow({
+        persona:r.persona, sku:r.sku, cantidad:r.cantidad, descripcion:r.descripcion,
+        presentacion:r.presentacion, lote:r.lote, motivo:r.motivo,
+        observaciones:r.observaciones, conciliacion: nota
+      });
+      row.font = BASE_FONT;
+      row.getCell('cantidad').numFmt = '#,##0';
+      row.getCell('cantidad').alignment = { horizontal:'right' };
+      if (leftover > 0){
+        row.eachCell(cell => {
+          cell.fill = { type:'pattern', pattern:'solid', fgColor:{argb:COLORS.flagFill} };
+          cell.font = { name:'Arial', size:10, bold:true, color:{argb:COLORS.flagFont} };
+        });
+      }
+    });
+    ws.autoFilter = { from:'A1', to:'I1' };
+    return ws;
+  }
+
+  function addNoMatchSheet(wb, envioRaw, envioGroups){
+    const ws = wb.addWorksheet('Lotes no en Mermas', { views:[{state:'frozen', ySplit:1}] });
+    ws.columns = [
+      { header:'Persona', key:'persona', width:14 },
+      { header:'Sku', key:'sku', width:18 },
+      { header:'Cantidad', key:'cantidad', width:11 },
+      { header:'Descripcion', key:'descripcion', width:34 },
+      { header:'Presentacion', key:'presentacion', width:14 },
+      { header:'Lote', key:'lote', width:18 },
+      { header:'Motivo', key:'motivo', width:26 },
+      { header:'Observaciones', key:'observaciones', width:18 }
+    ];
+    styleHeaderRow(ws.getRow(1));
+
+    const zeroMatchKeys = new Set();
+    envioGroups.forEach((g, k) => { if (g.matchesFound === 0) zeroMatchKeys.add(k); });
+
+    const rows = envioRaw
+      .filter(r => zeroMatchKeys.has(keyOf(r.sku, r.lote)))
+      .sort((a,b) => {
+        const s = normText(a.sku).localeCompare(normText(b.sku));
+        if (s !== 0) return s;
+        return normLote(a.lote).localeCompare(normLote(b.lote));
+      });
+
+    rows.forEach(r => {
+      const row = ws.addRow({
+        persona:r.persona, sku:r.sku, cantidad:r.cantidad, descripcion:r.descripcion,
+        presentacion:r.presentacion, lote:r.lote, motivo:r.motivo, observaciones:r.observaciones
+      });
+      row.font = BASE_FONT;
+      row.getCell('cantidad').numFmt = '#,##0';
+      row.getCell('cantidad').alignment = { horizontal:'right' };
+      row.eachCell(cell => {
+        cell.fill = { type:'pattern', pattern:'solid', fgColor:{argb:COLORS.flagFill} };
+        cell.font = { name:'Arial', size:10, bold:true, color:{argb:COLORS.flagFont} };
+      });
+    });
+
+    if (rows.length === 0){
+      const note = ws.addRow({ persona:'Todos los lotes enviados se encontraron en el archivo de mermas.' });
+      note.font = { name:'Arial', size:10, italic:true, color:{argb:'FF4A5162'} };
+    }
+
+    ws.autoFilter = { from:'A1', to:'H1' };
+    return { ws, rowCount: rows.length };
+  }
+
+  function addResumenSheet(wb, entriesPostDiscount){
+    const ws = wb.addWorksheet('Resumen', { views:[{state:'frozen', ySplit:1}] });
+    ws.columns = [
+      { header:'Sku', key:'sku', width:18 },
+      { header:'Descripcion', key:'descripcion', width:44 },
+      { header:'Lote', key:'lote', width:18 },
+      { header:'Cantidad', key:'cantidad', width:12 }
+    ];
+    styleHeaderRow(ws.getRow(1));
+
+    const groups = new Map();
+    entriesPostDiscount.forEach(e => {
+      const k = normText(e.sku) + '||' + normLote(e.lote) + '||' + normText(e.descripcion);
+      if (!groups.has(k)) groups.set(k, { sku:e.sku, descripcion:e.descripcion, lote:e.lote, cantidad:0 });
+      groups.get(k).cantidad += e.remaining;
+    });
+    const rows = Array.from(groups.values()).sort((a,b) => {
+      const s = normText(a.sku).localeCompare(normText(b.sku));
+      if (s !== 0) return s;
+      return normLote(a.lote).localeCompare(normLote(b.lote));
+    });
+    rows.forEach(g => {
+      const row = ws.addRow(g);
+      row.font = BASE_FONT;
+      row.getCell('cantidad').numFmt = '#,##0';
+      row.getCell('cantidad').alignment = { horizontal:'right' };
+    });
+    const totalRowNum = rows.length + 2;
+    const totalRow = ws.getRow(totalRowNum);
+    totalRow.getCell(3).value = 'Total';
+    totalRow.getCell(4).value = { formula: 'SUM(D2:D' + (rows.length+1) + ')' };
+    totalRow.eachCell(cell => { cell.font = { name:'Arial', size:10, bold:true }; });
+    totalRow.getCell(4).numFmt = '#,##0';
+    totalRow.getCell(4).alignment = { horizontal:'right' };
+    ws.autoFilter = { from:'A1', to:'D1' };
+    return { ws, rowCount: rows.length };
+  }
+
+  /* ---------------------------------------------------------------------
+   * UI wiring
+   * ------------------------------------------------------------------- */
+  const state = { merma:null, envio:null, mermaName:'', envioName:'' };
+
+  function wireDropzone(dzId, inputId, fnId, stateKey){
+    const dz = document.getElementById(dzId);
+    const input = document.getElementById(inputId);
+    const fn = document.getElementById(fnId);
+    input.addEventListener('change', () => {
+      const f = input.files[0];
+      if (!f) return;
+      state[stateKey] = f;
+      state[stateKey+'Name'] = f.name;
+      fn.textContent = f.name;
+      dz.classList.add('has-file');
+      updateProcessButton();
+    });
+    ['dragenter','dragover'].forEach(ev => dz.addEventListener(ev, (e) => { e.preventDefault(); dz.classList.add('drag-over'); }));
+    ['dragleave','drop'].forEach(ev => dz.addEventListener(ev, (e) => { e.preventDefault(); dz.classList.remove('drag-over'); }));
+    dz.addEventListener('drop', (e) => {
+      const f = e.dataTransfer.files[0];
+      if (f){ input.files = e.dataTransfer.files; input.dispatchEvent(new Event('change')); }
+    });
+  }
+
+  function updateProcessButton(){
+    document.getElementById('btnProcess').disabled = !(state.merma && state.envio);
+  }
+
+  wireDropzone('dz-merma','file-merma','fn-merma','merma');
+  wireDropzone('dz-envio','file-envio','fn-envio','envio');
+
+  const today = new Date();
+  document.getElementById('folioDate').textContent = today.toLocaleDateString('es-MX', { day:'2-digit', month:'2-digit', year:'numeric' });
+  document.getElementById('folioNum').textContent = 'CM-' + today.getFullYear() + String(today.getMonth()+1).padStart(2,'0') + String(today.getDate()).padStart(2,'0');
+
+  function setStatus(msg, isError){
+    const el = document.getElementById('statusLine');
+    el.textContent = msg || '';
+    el.classList.toggle('error', !!isError);
+  }
+
+  function fileToBuffer(file){
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(reader.result);
+      reader.onerror = reject;
+      reader.readAsArrayBuffer(file);
+    });
+  }
+
+  document.getElementById('btnProcess').addEventListener('click', async () => {
+    const btn = document.getElementById('btnProcess');
+    btn.disabled = true;
+    setStatus('Leyendo archivos…');
+    try {
+      const [bufMerma, bufEnvio] = await Promise.all([fileToBuffer(state.merma), fileToBuffer(state.envio)]);
+
+      const wbMerma = new ExcelJS.Workbook();
+      await wbMerma.xlsx.load(bufMerma);
+      const wbEnvio = new ExcelJS.Workbook();
+      await wbEnvio.xlsx.load(bufEnvio);
+
+      setStatus('Interpretando columnas…');
+      const mermaRows = parseMermaWorkbook(wbMerma);
+      const envioRows = parseEnvioWorkbook(wbEnvio);
+
+      setStatus('Conciliando lotes…');
+      const { merma, envioGroups, keyLeftover } = reconcile(mermaRows, envioRows);
+
+      setStatus('Generando Excel…');
+      const out = new ExcelJS.Workbook();
+      out.creator = 'Conciliación de Merma';
+      out.created = new Date();
+
+      addMermaSheet(out, 'Merma (Marcado)', merma, { markTouched:true, useRemaining:false });
+      const postDiscount = merma.filter(e => e.remaining > 0);
+      addMermaSheet(out, 'Merma (Descontado)', postDiscount, { markTouched:false, useRemaining:true });
+      addEnvioSheet(out, envioRows, keyLeftover);
+      const noMatch = addNoMatchSheet(out, envioRows, envioGroups);
+      const resumen = addResumenSheet(out, postDiscount);
+
+      const buffer = await out.xlsx.writeBuffer();
+      const blob = new Blob([buffer], { type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+      const url = URL.createObjectURL(blob);
+      const dateStr = today.getFullYear() + '-' + String(today.getMonth()+1).padStart(2,'0') + '-' + String(today.getDate()).padStart(2,'0');
+      const dl = document.getElementById('downloadBtn');
+      dl.href = url;
+      dl.download = 'Reporte_Conciliacion_Merma_' + dateStr + '.xlsx';
+
+      // Stats
+      const touchedRows = merma.filter(e => e.touched);
+      const fullyDiscounted = touchedRows.filter(e => e.remaining === 0).length;
+      const partial = touchedRows.filter(e => e.remaining > 0).length;
+      let totalDiscounted = 0;
+      merma.forEach(e => { totalDiscounted += (e.cantidad - e.remaining); });
+      const groupsArr = Array.from(envioGroups.values());
+      const groupsWithDeficit = groupsArr.filter(g => g.leftover > 0);
+      const groupsZeroMatch = groupsArr.filter(g => g.matchesFound === 0);
+
+      document.getElementById('stampDesc').textContent =
+        touchedRows.length + ' registro(s) de merma afectados · ' + totalDiscounted.toLocaleString('es-MX') + ' piezas descontadas en total';
+
+      document.getElementById('cards').innerHTML = [
+        card(mermaRows.length, 'Registros originales de merma'),
+        card(touchedRows.length, 'Registros marcados / afectados'),
+        card(postDiscount.length, 'Registros tras el descuento'),
+        card(groupsZeroMatch.length, 'Lote(s) sin captura en mermas', groupsZeroMatch.length>0),
+        card(groupsWithDeficit.length, 'Lote(s) con faltante de cantidad', groupsWithDeficit.length>0)
+      ].join('');
+
+      const issuesBody = document.getElementById('issuesBody');
+      if (groupsWithDeficit.length === 0){
+        issuesBody.innerHTML = '<div class="issues-empty">Todos los lotes del envío se encontraron y descontaron correctamente en el archivo de mermas.</div>';
+      } else {
+        let html = '<table class="issues-table"><thead><tr><th>Sku</th><th>Lote</th><th>Cant. enviada</th><th>Faltante</th><th>Coincidencias halladas</th></tr></thead><tbody>';
+        groupsWithDeficit.forEach(g => {
+          html += '<tr><td>'+esc(g.sku)+'</td><td>'+esc(g.lote)+'</td><td>'+g.total+'</td><td>'+g.leftover+'</td><td>'+g.matchesFound+'</td></tr>';
+        });
+        html += '</tbody></table>';
+        issuesBody.innerHTML = html;
+      }
+
+      document.getElementById('results').classList.add('show');
+      document.getElementById('results').scrollIntoView({ behavior:'smooth', block:'start' });
+      setStatus('Listo.');
+    } catch (err){
+      console.error(err);
+      setStatus('Error: ' + err.message, true);
+    } finally {
+      btn.disabled = false;
+    }
+  });
+
+  function card(num, lbl, alert){
+    return '<div class="card'+(alert?' alert':'')+'"><div class="num">'+num.toLocaleString('es-MX')+'</div><div class="lbl">'+lbl+'</div></div>';
+  }
+  function esc(s){
+    if (s === null || s === undefined) return '';
+    return String(s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+  }
+
+})();
+
+</script>
+</body>
+</html>

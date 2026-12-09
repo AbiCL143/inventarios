@@ -1,0 +1,1215 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Auditoría de Inventario · Base vs WMS</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Archivo+Black&family=IBM+Plex+Mono:wght@400;500;600;700&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+<style>
+  :root{
+    --ink:#14181B;
+    --paper:#EFEBE2;
+    --paper-2:#E4DECF;
+    --card:#FBF9F4;
+    --line:#D8D0BE;
+    --safety:#FF5A1F;
+    --safety-dark:#C2410C;
+    --ok:#1E7A4C;
+    --ok-bg:#E3F2E8;
+    --warn:#B45309;
+    --warn-bg:#FCEFDB;
+    --bad:#B91C1C;
+    --bad-bg:#FBE4E2;
+    --muted:#6B6255;
+  }
+  *{box-sizing:border-box;}
+  body{
+    margin:0;
+    background:var(--paper);
+    background-image:
+      linear-gradient(var(--paper-2) 1px, transparent 1px);
+    background-size: 100% 44px;
+    color:var(--ink);
+    font-family:'Inter',sans-serif;
+    -webkit-font-smoothing:antialiased;
+  }
+  .hazard{
+    height:10px;
+    background:repeating-linear-gradient(135deg, var(--safety) 0 18px, var(--ink) 18px 36px);
+  }
+  header.top{
+    padding:34px 24px 22px;
+    max-width:980px;
+    margin:0 auto;
+  }
+  .eyebrow{
+    font-family:'IBM Plex Mono',monospace;
+    font-size:12px;
+    letter-spacing:.14em;
+    text-transform:uppercase;
+    color:var(--safety-dark);
+    font-weight:600;
+    display:flex;
+    align-items:center;
+    gap:10px;
+  }
+  .eyebrow::before{
+    content:"";
+    width:22px;height:2px;background:var(--safety);display:inline-block;
+  }
+  h1{
+    font-family:'Archivo Black',sans-serif;
+    font-size:clamp(28px,4vw,42px);
+    line-height:1.05;
+    margin:10px 0 8px;
+    letter-spacing:-.01em;
+  }
+  header p.sub{
+    color:var(--muted);
+    font-size:15px;
+    max-width:640px;
+    line-height:1.5;
+    margin:0;
+  }
+  main{
+    max-width:980px;
+    margin:0 auto;
+    padding:8px 24px 80px;
+  }
+  .ticket{
+    background:var(--card);
+    border:1px solid var(--line);
+    border-radius:2px;
+    margin-bottom:22px;
+    position:relative;
+    box-shadow:0 1px 0 var(--line);
+  }
+  .ticket::before{
+    content:"";
+    position:absolute; left:0; top:0; bottom:0; width:5px;
+    background:var(--step-color, var(--line));
+  }
+  .ticket.active::before{background:var(--safety);}
+  .ticket.done::before{background:var(--ok);}
+  .ticket-head{
+    display:flex;
+    align-items:center;
+    gap:14px;
+    padding:18px 22px;
+    border-bottom:1px solid var(--line);
+  }
+  .step-num{
+    font-family:'IBM Plex Mono',monospace;
+    font-weight:700;
+    font-size:13px;
+    color:var(--muted);
+    background:var(--paper-2);
+    border:1px solid var(--line);
+    border-radius:2px;
+    padding:4px 8px;
+    min-width:30px;
+    text-align:center;
+  }
+  .ticket.active .step-num{background:var(--safety);border-color:var(--safety);color:#fff;}
+  .ticket.done .step-num{background:var(--ok);border-color:var(--ok);color:#fff;}
+  .ticket-head h2{
+    font-family:'Inter',sans-serif;
+    font-weight:700;
+    font-size:17px;
+    margin:0;
+    flex:1;
+  }
+  .ticket-head .status-tag{
+    font-family:'IBM Plex Mono',monospace;
+    font-size:11px;
+    letter-spacing:.06em;
+    text-transform:uppercase;
+    color:var(--muted);
+  }
+  .ticket-body{padding:22px;}
+  .ticket-body.collapsed{display:none;}
+
+  .dropzones{
+    display:grid;
+    grid-template-columns:repeat(auto-fit,minmax(190px,1fr));
+    gap:14px;
+  }
+  .dz.optional{border-color:var(--line);}
+  .dz.optional .tag{color:var(--muted);}
+  .dz.optional .opt-badge{
+    font-family:'IBM Plex Mono',monospace;
+    font-size:9.5px;
+    letter-spacing:.06em;
+    text-transform:uppercase;
+    color:var(--muted);
+    background:var(--paper-2);
+    border:1px solid var(--line);
+    border-radius:8px;
+    padding:1px 7px;
+    display:inline-block;
+    margin-bottom:6px;
+  }
+  @media (max-width:720px){ .dropzones{grid-template-columns:1fr;} }
+  .dz{
+    border:1.5px dashed var(--line);
+    border-radius:3px;
+    padding:18px 14px;
+    text-align:center;
+    background:var(--paper);
+    cursor:pointer;
+    transition:border-color .15s, background .15s;
+    position:relative;
+  }
+  .dz:hover{border-color:var(--safety);}
+  .dz.filled{border-style:solid; border-color:var(--ok); background:var(--ok-bg);}
+  .dz .tag{
+    font-family:'IBM Plex Mono',monospace;
+    font-size:10.5px;
+    letter-spacing:.08em;
+    text-transform:uppercase;
+    color:var(--safety-dark);
+    display:block;
+    margin-bottom:8px;
+  }
+  .dz .fname{
+    font-size:13px;
+    font-weight:600;
+    word-break:break-word;
+  }
+  .dz .hint{
+    font-size:12px;
+    color:var(--muted);
+    margin-top:4px;
+  }
+  .dz input{display:none;}
+
+  label.field{
+    display:block;
+    font-family:'IBM Plex Mono',monospace;
+    font-size:11px;
+    letter-spacing:.06em;
+    text-transform:uppercase;
+    color:var(--muted);
+    margin-bottom:6px;
+  }
+  select, input[type=date], input[type=text]{
+    width:100%;
+    font-family:'Inter',sans-serif;
+    font-size:14px;
+    padding:9px 10px;
+    border:1px solid var(--line);
+    border-radius:2px;
+    background:#fff;
+    color:var(--ink);
+  }
+  select:focus, input:focus{outline:2px solid var(--safety); outline-offset:1px;}
+
+  .map-grid{
+    display:grid;
+    grid-template-columns:repeat(auto-fit,minmax(200px,1fr));
+    gap:16px;
+    margin-bottom:18px;
+  }
+  .map-group{
+    border:1px solid var(--line);
+    padding:14px;
+    background:var(--paper);
+    border-radius:2px;
+  }
+  .map-group h3{
+    font-size:12.5px;
+    font-family:'IBM Plex Mono',monospace;
+    text-transform:uppercase;
+    letter-spacing:.06em;
+    margin:0 0 10px;
+    color:var(--ink);
+  }
+  .map-group .row{margin-bottom:10px;}
+  .map-group .row:last-child{margin-bottom:0;}
+
+  .toggle-row{
+    display:flex;
+    align-items:center;
+    gap:8px;
+    font-size:13px;
+    margin-bottom:10px;
+    color:var(--muted);
+  }
+  .toggle-row input{width:auto;}
+
+  .note{
+    font-size:12.5px;
+    color:var(--muted);
+    line-height:1.5;
+    background:var(--paper);
+    border-left:3px solid var(--warn);
+    padding:9px 12px;
+    margin-top:6px;
+  }
+  .note.bad{border-color:var(--bad);}
+  .note.ok{border-color:var(--ok);}
+
+  .btn{
+    font-family:'IBM Plex Mono',monospace;
+    font-weight:600;
+    font-size:12.5px;
+    letter-spacing:.05em;
+    text-transform:uppercase;
+    background:var(--ink);
+    color:#fff;
+    border:none;
+    padding:12px 20px;
+    border-radius:2px;
+    cursor:pointer;
+    transition:background .15s, transform .05s;
+  }
+  .btn:hover{background:var(--safety-dark);}
+  .btn:active{transform:translateY(1px);}
+  .btn:disabled{background:#B9B2A2;cursor:not-allowed;}
+  .btn.secondary{
+    background:transparent;
+    color:var(--ink);
+    border:1.5px solid var(--ink);
+  }
+  .btn.secondary:hover{background:var(--ink);color:#fff;}
+  .btn-row{display:flex;gap:10px;flex-wrap:wrap;margin-top:16px;}
+
+  .date-row{
+    display:flex;
+    gap:14px;
+    align-items:flex-end;
+    flex-wrap:wrap;
+  }
+  .date-row .field-wrap{min-width:220px;}
+
+  .summary-bar{
+    display:grid;
+    grid-template-columns:repeat(auto-fit,minmax(140px,1fr));
+    gap:1px;
+    background:var(--line);
+    border:1px solid var(--line);
+    margin-bottom:18px;
+  }
+  @media (max-width:640px){ .summary-bar{grid-template-columns:repeat(2,1fr);} }
+  .summary-cell{
+    background:var(--card);
+    padding:14px 16px;
+  }
+  .summary-cell .num{
+    font-family:'IBM Plex Mono',monospace;
+    font-weight:700;
+    font-size:24px;
+    line-height:1;
+  }
+  .summary-cell .lbl{
+    font-size:11px;
+    text-transform:uppercase;
+    letter-spacing:.06em;
+    color:var(--muted);
+    margin-top:6px;
+  }
+  .summary-cell.accent .num{color:var(--safety-dark);}
+  .summary-cell.ok .num{color:var(--ok);}
+  .summary-cell.bad .num{color:var(--bad);}
+  .summary-cell.warn-cell .num{color:var(--warn);}
+
+  table.results{
+    width:100%;
+    border-collapse:collapse;
+    font-size:13px;
+  }
+  table.results th{
+    text-align:left;
+    font-family:'IBM Plex Mono',monospace;
+    font-size:10.5px;
+    text-transform:uppercase;
+    letter-spacing:.05em;
+    color:var(--muted);
+    border-bottom:2px solid var(--ink);
+    padding:8px 8px;
+    white-space:nowrap;
+  }
+  table.results td{
+    padding:8px 8px;
+    border-bottom:1px solid var(--line);
+    vertical-align:top;
+  }
+  table.results td.mono, table.results th.num{font-family:'IBM Plex Mono',monospace;}
+  table.results td.num{text-align:right;font-family:'IBM Plex Mono',monospace;font-weight:600;}
+  table.results tr:hover td{background:var(--paper);}
+  .pill{
+    display:inline-block;
+    font-family:'IBM Plex Mono',monospace;
+    font-size:10.5px;
+    text-transform:uppercase;
+    letter-spacing:.04em;
+    padding:3px 8px;
+    border-radius:10px;
+    font-weight:600;
+  }
+  .pill.ok{background:var(--ok-bg);color:var(--ok);}
+  .pill.bad{background:var(--bad-bg);color:var(--bad);}
+  .pill.warn{background:var(--warn-bg);color:var(--warn);}
+  .pill.low{background:#FEF3C7;color:#B45309;}
+  .pill.mov{background:#DCE7FB;color:#1D4ED8;}
+  .summary-cell.info .num{color:#1D4ED8;}
+
+  .table-wrap{overflow-x:auto; border:1px solid var(--line);}
+  .table-wrap table{margin:0;}
+  .table-wrap th, .table-wrap td{padding-left:10px;}
+
+  footer{
+    max-width:980px;
+    margin:0 auto;
+    padding:0 24px 60px;
+    color:var(--muted);
+    font-size:12px;
+    font-family:'IBM Plex Mono',monospace;
+  }
+  .spinner{
+    display:inline-block;width:13px;height:13px;border-radius:50%;
+    border:2px solid #fff;border-top-color:transparent;
+    animation:spin .7s linear infinite;vertical-align:-2px;margin-right:6px;
+  }
+  @keyframes spin{to{transform:rotate(360deg);}}
+  .hidden{display:none !important;}
+</style>
+</head>
+<body>
+
+<div class="hazard"></div>
+<header class="top">
+  <span class="eyebrow">Manifiesto de auditoría</span>
+  <h1>Existencias: Base vs. WMS</h1>
+  <p class="sub">Sube tus archivos, elige la fecha del plan y la herramienta busca cada SKU programado, suma sus existencias y compara base contra WMS. Si además subes el plan base de movimientos, marcará "Movimiento" en Notas para los SKU que aparezcan ahí. Todo se procesa en tu navegador — ningún archivo sale de tu equipo.</p>
+</header>
+
+<main>
+
+  <!-- STEP 1 -->
+  <section class="ticket active" id="ticket-1" style="--step-color:var(--safety)">
+    <div class="ticket-head">
+      <span class="step-num">01</span>
+      <h2>Adjuntar archivos</h2>
+      <span class="status-tag" id="tag-1">Pendiente</span>
+    </div>
+    <div class="ticket-body">
+      <div class="dropzones">
+        <div class="dz" id="dz-plan" data-target="input-plan">
+          <span class="tag">Plan WMS</span>
+          <div class="fname">Arrastra o haz clic</div>
+          <div class="hint">Fechas + SKUs a revisar</div>
+          <input type="file" id="input-plan" accept=".xlsx,.xls">
+        </div>
+        <div class="dz" id="dz-inv" data-target="input-inv">
+          <span class="tag">Inventario (WMS)</span>
+          <div class="fname">Arrastra o haz clic</div>
+          <div class="hint">Existencia física por SKU</div>
+          <input type="file" id="input-inv" accept=".xlsx,.xls">
+        </div>
+        <div class="dz" id="dz-base" data-target="input-base">
+          <span class="tag">Existencias base</span>
+          <div class="fname">Arrastra o haz clic</div>
+          <div class="hint">Existencia contable/base</div>
+          <input type="file" id="input-base" accept=".xlsx,.xls">
+        </div>
+        <div class="dz optional" id="dz-planbase" data-target="input-planbase">
+          <span class="opt-badge">Opcional</span>
+          <span class="tag">Plan base (movimientos)</span>
+          <div class="fname">Arrastra o haz clic</div>
+          <div class="hint">SKU con movimiento (carga/descarga)</div>
+          <input type="file" id="input-planbase" accept=".xlsx,.xls">
+        </div>
+      </div>
+      <div id="upload-note"></div>
+    </div>
+  </section>
+
+  <!-- STEP 2 -->
+  <section class="ticket" id="ticket-2" style="--step-color:var(--line)">
+    <div class="ticket-head">
+      <span class="step-num">02</span>
+      <h2>Confirmar columnas</h2>
+      <span class="status-tag" id="tag-2">Bloqueado</span>
+    </div>
+    <div class="ticket-body collapsed" id="body-2">
+      <div class="map-grid">
+        <div class="map-group">
+          <h3>Plan WMS</h3>
+          <div class="row"><label class="field">Columna de fecha</label><select id="map-plan-fecha"></select></div>
+          <div class="row"><label class="field">Columna de SKU / código</label><select id="map-plan-sku"></select></div>
+          <div class="row"><label class="field">Columna de producto</label><select id="map-plan-producto"></select></div>
+        </div>
+        <div class="map-group">
+          <h3>Inventario (WMS)</h3>
+          <div class="row"><label class="field">Columna de SKU</label><select id="map-inv-sku"></select></div>
+          <div class="row"><label class="field">Columna de cantidad</label><select id="map-inv-cant"></select></div>
+        </div>
+        <div class="map-group">
+          <h3>Existencias base</h3>
+          <div class="toggle-row">
+            <input type="checkbox" id="base-has-sku">
+            <label for="base-has-sku">Este archivo tiene columna de SKU propia</label>
+          </div>
+          <div class="row" id="row-base-sku" style="display:none"><label class="field">Columna de SKU</label><select id="map-base-sku"></select></div>
+          <div class="row" id="row-base-lote"><label class="field">Columna de lote</label><select id="map-base-lote"></select></div>
+          <div class="row"><label class="field">Columna de cantidad</label><select id="map-base-cant"></select></div>
+          <div class="note" id="lote-note">Tu archivo de existencias base no trae SKU, solo lote. La herramienta usará el <strong>Inventario (WMS)</strong> para saber a qué SKU pertenece cada lote y así sumar por SKU.</div>
+        </div>
+        <div class="map-group" id="map-group-planbase" style="display:none">
+          <h3>Plan base (movimientos) · opcional</h3>
+          <div class="row"><label class="field">Columna de SKU</label><select id="map-pb-sku"></select></div>
+          <div class="note">Si un SKU del plan aparece en este archivo, se marcará "Movimiento" en la columna de Notas para la fecha que calcules.</div>
+        </div>
+      </div>
+      <div class="btn-row">
+        <button class="btn" id="btn-confirm-map">Confirmar y continuar →</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- STEP 3 -->
+  <section class="ticket" id="ticket-3" style="--step-color:var(--line)">
+    <div class="ticket-head">
+      <span class="step-num">03</span>
+      <h2>Elegir fecha y calcular</h2>
+      <span class="status-tag" id="tag-3">Bloqueado</span>
+    </div>
+    <div class="ticket-body collapsed" id="body-3">
+      <div class="date-row">
+        <div class="field-wrap">
+          <label class="field">Fecha del plan</label>
+          <select id="select-fecha"></select>
+        </div>
+        <button class="btn" id="btn-calc">Calcular comparación</button>
+        <button class="btn secondary" id="btn-calc-all">Calcular todas las fechas</button>
+      </div>
+      <div id="calc-note"></div>
+    </div>
+  </section>
+
+  <!-- STEP 4 -->
+  <section class="ticket" id="ticket-4" style="--step-color:var(--line)">
+    <div class="ticket-head">
+      <span class="step-num">04</span>
+      <h2>Resultado de la comparación</h2>
+      <span class="status-tag" id="tag-4">Bloqueado</span>
+    </div>
+    <div class="ticket-body collapsed" id="body-4">
+      <div class="summary-bar" id="summary-bar"></div>
+      <div class="table-wrap">
+        <table class="results" id="results-table">
+          <thead>
+            <tr>
+              <th>SKU</th>
+              <th>Producto</th>
+              <th class="num">Exist. base</th>
+              <th class="num">Exist. WMS</th>
+              <th class="num">Diferencia</th>
+              <th class="num">% Exactitud</th>
+              <th>Estatus</th>
+              <th>Notas</th>
+            </tr>
+          </thead>
+          <tbody id="results-body"></tbody>
+        </table>
+      </div>
+      <div class="btn-row">
+        <button class="btn" id="btn-download">⬇ Descargar Excel con resultados</button>
+        <button class="btn secondary" id="btn-reset-accum" title="Borra las fechas acumuladas en esta sesión (no borra los archivos cargados)">↺ Limpiar fechas acumuladas</button>
+      </div>
+      <div id="download-note"></div>
+      <div id="accum-note" class="note" style="margin-top:10px"></div>
+    </div>
+  </section>
+
+</main>
+
+<footer>
+  PROCESADO 100% LOCAL EN TU NAVEGADOR · NINGÚN ARCHIVO SE ENVÍA A NINGÚN SERVIDOR
+</footer>
+
+<script>
+/* ============ ESTADO GLOBAL ============ */
+const state = {
+  files: { plan:null, inv:null, base:null, planBase:null },      // {headerRow, headers, rows} - rows = array of objects keyed by col letter (A,B,C...); planBase es opcional
+  colLetters: { plan:[], inv:[], base:[], planBase:[] },
+  map: {},
+  loteToSku: null,       // Map lote(lowercased,trim) -> Set(sku)
+  allDates: [],
+  computedByDate: {},    // acumulador persistente: dateKeyStr -> rows[]. Nunca se borra entre cálculos, así el Excel siempre incluye todo lo calculado en la sesión.
+  lastShownDate: null,   // dateKeyStr de la fecha que se ve actualmente en la tabla del paso 4
+};
+
+/* ============ UTILIDADES ============ */
+function colLetter(i){ // 0-based -> A, B, ...
+  let s = '';
+  i++;
+  while(i>0){ let m=(i-1)%26; s=String.fromCharCode(65+m)+s; i=Math.floor((i-1)/26); }
+  return s;
+}
+function normStr(v){ return (v===null||v===undefined) ? '' : String(v).trim(); }
+function normKey(v){ return normStr(v).toLowerCase(); }
+function toNumber(v){
+  if(v===null||v===undefined||v==='') return 0;
+  const n = typeof v === 'number' ? v : parseFloat(String(v).replace(/,/g,''));
+  return isNaN(n) ? 0 : n;
+}
+function excelSerialToDate(v){
+  if(v instanceof Date) return v;
+  if(typeof v === 'number'){
+    // Excel serial date (1900 system)
+    const d = XLSX.SSF.parse_date_code(v);
+    if(d) return new Date(Date.UTC(d.y, d.m-1, d.d));
+  }
+  const parsed = new Date(v);
+  return isNaN(parsed) ? null : parsed;
+}
+function fmtDate(d){
+  if(!d) return '';
+  const dd = String(d.getUTCDate()).padStart(2,'0');
+  const mm = String(d.getUTCMonth()+1).padStart(2,'0');
+  const yy = d.getUTCFullYear();
+  return `${dd}/${mm}/${yy}`;
+}
+function dateKey(d){ return d ? `${d.getUTCFullYear()}-${d.getUTCMonth()}-${d.getUTCDate()}` : null; }
+// Reconstruye un objeto Date a partir de una dateKey ("YYYY-M-D"), útil para fechas que se
+// calcularon con un Plan anterior que ya no está cargado (pero cuyo resultado se conserva).
+function dateFromKey(k){
+  if(!k) return null;
+  const parts = k.split('-').map(Number);
+  if(parts.length!==3 || parts.some(isNaN)) return null;
+  return new Date(Date.UTC(parts[0], parts[1], parts[2]));
+}
+
+/* ============ CARGA DE ARCHIVOS ============ */
+function setupDropzone(dzId, inputId, kind){
+  const dz = document.getElementById(dzId);
+  const input = document.getElementById(inputId);
+  dz.addEventListener('click', ()=> input.click());
+  dz.addEventListener('dragover', e=>{ e.preventDefault(); dz.style.borderColor='var(--safety)'; });
+  dz.addEventListener('dragleave', ()=>{ dz.style.borderColor=''; });
+  dz.addEventListener('drop', e=>{
+    e.preventDefault();
+    if(e.dataTransfer.files.length) handleFile(e.dataTransfer.files[0], kind, dz);
+  });
+  input.addEventListener('change', e=>{
+    if(e.target.files.length) handleFile(e.target.files[0], kind, dz);
+  });
+}
+
+function handleFile(file, kind, dz){
+  const reader = new FileReader();
+  reader.onload = (e)=>{
+    try{
+      const wb = XLSX.read(e.target.result, {type:'array', cellDates:true});
+      const sheetName = wb.SheetNames[0];
+      const ws = wb.Sheets[sheetName];
+      const aoa = XLSX.utils.sheet_to_json(ws, {header:1, raw:true, defval:null});
+      const parsed = detectHeaderAndRows(aoa);
+      state.files[kind] = { fileName: file.name, ...parsed };
+      let importedNote = '';
+      if(kind==='plan'){
+        const importedDates = importDateSheetsFromWorkbook(wb);
+        if(importedDates.length){
+          updateAccumNote();
+          importedNote = ` Se detectaron y conservaron ${importedDates.length} hoja(s) de fecha ya calculadas en este archivo (${importedDates.join(', ')}).`;
+        }
+      }
+      dz.classList.add('filled');
+      dz.querySelector('.fname').textContent = file.name;
+      dz.querySelector('.hint').textContent = `${parsed.rows.length} filas · encabezado fila ${parsed.headerRowIndex+1}${importedNote}`;
+      if(kind==='planBase'){ populateMappingPlanBase(); }
+      checkAllUploaded();
+    } catch(err){
+      alert('No se pudo leer "'+file.name+'". Verifica que sea un archivo Excel válido.\n'+err.message);
+    }
+  };
+  reader.readAsArrayBuffer(file);
+}
+
+// Si el archivo del Plan subido ya trae hojas de fecha (por ejemplo, porque es un Excel que
+// ya habías descargado de esta misma herramienta), se importan a state.computedByDate para
+// que no se pierdan al generar el próximo Excel. No pisa una fecha que ya se haya recalculado
+// en esta sesión (esa versión en memoria es más reciente que la del archivo).
+function importDateSheetsFromWorkbook(wb){
+  const imported = [];
+  wb.SheetNames.slice(1).forEach(name=>{
+    const m = name.match(/^(\d{2})-(\d{2})-(\d{4})$/);
+    if(!m) return; // nombre de hoja que no sigue el patrón dd-mm-yyyy: se ignora, no es una hoja de fecha
+    const d = new Date(Date.UTC(Number(m[3]), Number(m[2])-1, Number(m[1])));
+    const dk = dateKey(d);
+    if(state.computedByDate[dk]) return; // ya hay algo más reciente calculado en esta sesión
+    const ws2 = wb.Sheets[name];
+    const aoa2 = XLSX.utils.sheet_to_json(ws2, {header:1, raw:true, defval:null});
+    if(!aoa2 || aoa2.length<2) return;
+    const rows = [];
+    for(let i=1;i<aoa2.length;i++){
+      const r = aoa2[i];
+      if(!r || r[0]==null || String(r[0]).trim()==='') continue;
+      const sku = String(r[0]).trim();
+      const producto = r[1]!=null ? String(r[1]) : '';
+      const base = Number(r[2])||0;
+      const wms = Number(r[3])||0;
+      const diff = r[4]!=null && !isNaN(Number(r[4])) ? Number(r[4]) : (wms-base);
+      const pct = r[5]!=null && !isNaN(Number(r[5])) ? Number(r[5]) : 0;
+      const status = r[6]!=null ? String(r[6]) : '';
+      const notas = r[7]!=null ? String(r[7]) : '';
+      rows.push({ sku, producto, base, wms, diff, pct, status, tieneMovimiento: notas.trim().toLowerCase()==='movimiento' });
+    }
+    if(rows.length){
+      state.computedByDate[dk] = rows;
+      imported.push(name);
+    }
+  });
+  return imported;
+}
+
+// Encuentra la fila de encabezado: la primera fila con al menos 2 celdas de texto no vacías
+function detectHeaderAndRows(aoa){
+  let headerRowIndex = 0;
+  let bestScore = -1;
+  const scanLimit = Math.min(aoa.length, 6);
+  for(let r=0; r<scanLimit; r++){
+    const row = aoa[r] || [];
+    const score = row.filter(c => typeof c === 'string' && c.trim().length>0).length;
+    if(score > bestScore){ bestScore = score; headerRowIndex = r; }
+  }
+  const headerRow = aoa[headerRowIndex] || [];
+  const headers = headerRow.map((h,i)=> normStr(h) || `Columna ${colLetter(i)}`);
+  const rows = [];
+  for(let r=headerRowIndex+1; r<aoa.length; r++){
+    const raw = aoa[r] || [];
+    if(raw.every(c=>c===null||c===undefined||c==='')) continue;
+    const obj = {};
+    headers.forEach((h,i)=>{ obj[colLetter(i)] = raw[i]===undefined ? null : raw[i]; });
+    rows.push(obj);
+  }
+  return { headerRowIndex, headers, rows, numCols: headers.length };
+}
+
+function checkAllUploaded(){
+  if(state.files.plan && state.files.inv && state.files.base){
+    document.getElementById('tag-1').textContent = 'Listo';
+    activateStep(2);
+    populateMapping();
+  }
+}
+
+/* ============ ACTIVAR PASOS ============ */
+function activateStep(n){
+  const ticket = document.getElementById('ticket-'+n);
+  ticket.classList.add('active');
+  ticket.style.setProperty('--step-color','var(--safety)');
+  document.getElementById('body-'+n).classList.remove('collapsed');
+  document.getElementById('tag-'+n).textContent = 'En curso';
+}
+function completeStep(n){
+  const ticket = document.getElementById('ticket-'+n);
+  ticket.classList.remove('active');
+  ticket.classList.add('done');
+  document.getElementById('tag-'+n).textContent = 'Completado';
+}
+
+/* ============ PASO 2: MAPEO DE COLUMNAS ============ */
+function guessColumn(headers, keywords){
+  const lower = headers.map(h=>h.toLowerCase());
+  for(const kw of keywords){
+    const idx = lower.findIndex(h=>h.includes(kw));
+    if(idx>=0) return colLetter(idx);
+  }
+  return colLetter(0);
+}
+
+function fillSelect(selectId, headers){
+  const sel = document.getElementById(selectId);
+  sel.innerHTML = '';
+  headers.forEach((h,i)=>{
+    const opt = document.createElement('option');
+    opt.value = colLetter(i);
+    opt.textContent = `${colLetter(i)} — ${h}`;
+    sel.appendChild(opt);
+  });
+}
+
+function populateMapping(){
+  const plan = state.files.plan, inv = state.files.inv, base = state.files.base;
+
+  fillSelect('map-plan-fecha', plan.headers);
+  fillSelect('map-plan-sku', plan.headers);
+  fillSelect('map-plan-producto', plan.headers);
+  fillSelect('map-inv-sku', inv.headers);
+  fillSelect('map-inv-cant', inv.headers);
+  fillSelect('map-base-sku', base.headers);
+  fillSelect('map-base-lote', base.headers);
+  fillSelect('map-base-cant', base.headers);
+
+  document.getElementById('map-plan-fecha').value = guessColumn(plan.headers, ['fecha']);
+  document.getElementById('map-plan-sku').value = guessColumn(plan.headers, ['código','codigo','sku','item']);
+  document.getElementById('map-plan-producto').value = guessColumn(plan.headers, ['producto','descripción','descripcion']);
+
+  document.getElementById('map-inv-sku').value = guessColumn(inv.headers, ['item/sku','sku','item','código','codigo']);
+  document.getElementById('map-inv-cant').value = guessColumn(inv.headers, ['armado','cantidad','existencia']);
+
+  // Detectar si "base" trae columna de SKU propia
+  const baseSkuGuessIdx = base.headers.findIndex(h=>{
+    const l = h.toLowerCase();
+    return (l.includes('sku') || l.includes('código') || l.includes('codigo') || l.includes('item')) && !l.includes('lote');
+  });
+  const hasOwnSku = baseSkuGuessIdx >= 0;
+  document.getElementById('base-has-sku').checked = hasOwnSku;
+  document.getElementById('row-base-sku').style.display = hasOwnSku ? '' : 'none';
+  document.getElementById('lote-note').style.display = hasOwnSku ? 'none' : '';
+  if(hasOwnSku) document.getElementById('map-base-sku').value = colLetter(baseSkuGuessIdx);
+
+  document.getElementById('map-base-lote').value = guessColumn(base.headers, ['lote']);
+  document.getElementById('map-base-cant').value = guessColumn(base.headers, ['existencia', 'cantidad']);
+
+  populateMappingPlanBase();
+}
+
+function populateMappingPlanBase(){
+  const pb = state.files.planBase;
+  const group = document.getElementById('map-group-planbase');
+  if(!pb){ group.style.display = 'none'; return; }
+  group.style.display = '';
+  fillSelect('map-pb-sku', pb.headers);
+  document.getElementById('map-pb-sku').value = guessColumn(pb.headers, ['sku','código','codigo','item']);
+}
+
+document.getElementById('base-has-sku').addEventListener('change', (e)=>{
+  document.getElementById('row-base-sku').style.display = e.target.checked ? '' : 'none';
+  document.getElementById('lote-note').style.display = e.target.checked ? 'none' : '';
+});
+
+document.getElementById('btn-confirm-map').addEventListener('click', ()=>{
+  state.map = {
+    planFecha: document.getElementById('map-plan-fecha').value,
+    planSku: document.getElementById('map-plan-sku').value,
+    planProducto: document.getElementById('map-plan-producto').value,
+    invSku: document.getElementById('map-inv-sku').value,
+    invCant: document.getElementById('map-inv-cant').value,
+    baseHasSku: document.getElementById('base-has-sku').checked,
+    baseSku: document.getElementById('map-base-sku').value,
+    baseLote: document.getElementById('map-base-lote').value,
+    baseCant: document.getElementById('map-base-cant').value,
+  };
+  if(state.files.planBase){
+    state.map.pbSku = document.getElementById('map-pb-sku').value;
+  }
+  buildLoteCrosswalkIfNeeded();
+  buildDateList();
+  completeStep(2);
+  activateStep(3);
+});
+
+/* ============ CRUCE LOTE -> SKU (si existencias base no trae SKU) ============ */
+function buildLoteCrosswalkIfNeeded(){
+  if(state.map.baseHasSku){ state.loteToSku = null; return; }
+  const map = new Map();
+  const inv = state.files.inv;
+  // Construir el cruce usando la columna de lote del Inventario WMS (si existe)
+  const loteColIdx = inv.headers.findIndex(h=>h.toLowerCase().includes('lote'));
+  const loteCol = loteColIdx>=0 ? colLetter(loteColIdx) : null;
+  if(loteCol){
+    inv.rows.forEach(row=>{
+      const lote = normKey(row[loteCol]);
+      const sku = normStr(row[state.map.invSku]);
+      if(!lote || !sku) return;
+      if(!map.has(lote)) map.set(lote, new Set());
+      map.get(lote).add(sku);
+    });
+  }
+  state.loteToSku = map;
+  state.loteColInv = loteCol;
+}
+
+/* ============ PASO 3: FECHAS ============ */
+function buildDateList(){
+  const plan = state.files.plan;
+  const seen = new Map();
+  plan.rows.forEach(row=>{
+    const raw = row[state.map.planFecha];
+    const d = excelSerialToDate(raw);
+    if(!d) return;
+    const k = dateKey(d);
+    if(!seen.has(k)) seen.set(k, d);
+  });
+  state.allDates = Array.from(seen.entries()).sort((a,b)=> a[1]-b[1]);
+  const sel = document.getElementById('select-fecha');
+  sel.innerHTML = '';
+  state.allDates.forEach(([k,d])=>{
+    const opt = document.createElement('option');
+    opt.value = k;
+    opt.textContent = fmtDate(d);
+    sel.appendChild(opt);
+  });
+  if(state.allDates.length===0){
+    document.getElementById('calc-note').innerHTML = '<div class="note bad">No se encontraron fechas válidas en la columna seleccionada del Plan WMS. Revisa el mapeo en el paso 2.</div>';
+  }
+}
+
+/* ============ CÁLCULO ============ */
+function sumInvBySku(sku){
+  const inv = state.files.inv;
+  const target = normKey(sku);
+  let sum = 0;
+  inv.rows.forEach(row=>{
+    if(normKey(row[state.map.invSku]) === target) sum += toNumber(row[state.map.invCant]);
+  });
+  return sum;
+}
+
+function sumBaseBySku(sku){
+  const base = state.files.base;
+  const target = normKey(sku);
+  let sum = 0;
+  if(state.map.baseHasSku){
+    base.rows.forEach(row=>{
+      if(normKey(row[state.map.baseSku]) === target) sum += toNumber(row[state.map.baseCant]);
+    });
+  } else {
+    base.rows.forEach(row=>{
+      const lote = normKey(row[state.map.baseLote]);
+      if(!lote) return;
+      const skuSet = state.loteToSku.get(lote);
+      if(skuSet && skuSet.has(sku)) sum += toNumber(row[state.map.baseCant]);
+    });
+  }
+  return sum;
+}
+
+function computeLoteCoverage(){
+  if(state.map.baseHasSku) return null;
+  const base = state.files.base;
+  let total=0, matched=0;
+  base.rows.forEach(row=>{
+    const lote = normKey(row[state.map.baseLote]);
+    if(!lote) return;
+    total++;
+    if(state.loteToSku.has(lote)) matched++;
+  });
+  return { total, matched, pct: total? (matched/total*100):0 };
+}
+
+// Construye el set de SKU (normalizados) presentes en el Plan base de movimientos (opcional).
+// Ya no se filtra por día: si el SKU aparece en el archivo, se considera "en movimiento".
+function buildMovSet(){
+  if(!state.files.planBase || !state.map.pbSku) return null;
+  const set = new Set();
+  state.files.planBase.rows.forEach(row=>{
+    const sku = normKey(row[state.map.pbSku]);
+    if(sku) set.add(sku);
+  });
+  return set;
+}
+
+function computeForDate(dateKeyStr){
+  const plan = state.files.plan;
+  const movSet = buildMovSet();
+  const results = [];
+  const seenSkuForDate = new Set();
+  plan.rows.forEach(row=>{
+    const raw = row[state.map.planFecha];
+    const d = excelSerialToDate(raw);
+    if(!d || dateKey(d)!==dateKeyStr) return;
+    const sku = normStr(row[state.map.planSku]);
+    if(!sku || seenSkuForDate.has(sku)) return;
+    seenSkuForDate.add(sku);
+    const producto = normStr(row[state.map.planProducto]);
+    const wms = sumInvBySku(sku);
+    const base = sumBaseBySku(sku);
+    const diff = wms - base;
+    const denom = Math.max(base, wms, 1);
+    const pct = 100 * (1 - Math.abs(diff)/denom);
+    const status = pct >= 100 ? 'Exacto' : (pct >= 90 ? 'Baja' : (pct >= 70 ? 'Media' : 'Alta'));
+    const tieneMovimiento = movSet ? movSet.has(normKey(sku)) : false;
+    results.push({ sku, producto, base, wms, diff, pct, status, tieneMovimiento });
+  });
+  return results;
+}
+
+function renderResults(dateKeyStr, results){
+  const dObj = state.allDates.find(([k])=>k===dateKeyStr);
+  const dateLabel = dObj ? fmtDate(dObj[1]) : dateKeyStr;
+
+  const exact = results.filter(r=>r.status==='Exacto').length;
+  const movimiento = results.filter(r=>r.tieneMovimiento).length;
+  const alta = results.filter(r=>r.status==='Alta').length;
+  const media = results.filter(r=>r.status==='Media').length;
+  const baja = results.filter(r=>r.status==='Baja').length;
+  const totalBase = results.reduce((s,r)=>s+r.base,0);
+  const totalWms = results.reduce((s,r)=>s+r.wms,0);
+
+  const coverage = computeLoteCoverage();
+
+  document.getElementById('summary-bar').innerHTML = `
+    <div class="summary-cell"><div class="num">${results.length}</div><div class="lbl">SKU en ${dateLabel}</div></div>
+    <div class="summary-cell ok"><div class="num">${exact}</div><div class="lbl">Exacto (100%)</div></div>
+    <div class="summary-cell warn-cell"><div class="num">${baja}</div><div class="lbl">Dif. baja (90–99%)</div></div>
+    <div class="summary-cell warn-cell"><div class="num">${media}</div><div class="lbl">Dif. media (70–89%)</div></div>
+    <div class="summary-cell ${alta>0?'bad':''}"><div class="num">${alta}</div><div class="lbl">Dif. alta (&lt;70%)</div></div>
+    ${state.files.planBase ? `<div class="summary-cell info"><div class="num">${movimiento}</div><div class="lbl">En movimiento</div></div>` : ''}
+    <div class="summary-cell accent"><div class="num">${totalWms - totalBase >= 0 ? '+' : ''}${(totalWms-totalBase).toLocaleString()}</div><div class="lbl">Diferencia total (WMS−Base)</div></div>
+  `;
+
+  const tbody = document.getElementById('results-body');
+  tbody.innerHTML = '';
+  results
+    .slice()
+    .sort((a,b)=> Math.abs(b.diff)-Math.abs(a.diff))
+    .forEach(r=>{
+      const tr = document.createElement('tr');
+      const pillClass = r.status==='Exacto' ? 'ok' : (r.status==='Alta' ? 'bad' : (r.status==='Media' ? 'warn' : 'low'));
+      tr.innerHTML = `
+        <td class="mono">${r.sku}</td>
+        <td>${r.producto}</td>
+        <td class="num">${r.base.toLocaleString()}</td>
+        <td class="num">${r.wms.toLocaleString()}</td>
+        <td class="num">${r.diff>0?'+':''}${r.diff.toLocaleString()}</td>
+        <td class="num">${r.pct.toFixed(1)}%</td>
+        <td><span class="pill ${pillClass}">${r.status}</span></td>
+        <td>${r.tieneMovimiento ? '<span class="pill mov">Movimiento</span>' : ''}</td>
+      `;
+      tbody.appendChild(tr);
+    });
+
+  let noteHtml = '';
+  if(coverage){
+    const pct = coverage.pct.toFixed(1);
+    const cls = coverage.pct >= 90 ? 'ok' : (coverage.pct>=60?'':'bad');
+    noteHtml = `<div class="note ${cls}">Cruce por lote: ${coverage.matched} de ${coverage.total} lotes de "Existencias base" (${pct}%) se relacionaron con un SKU a través del Inventario WMS. Los lotes sin coincidencia no se contaron en "Exist. base" — si el porcentaje es bajo, revisa que ambos archivos correspondan al mismo periodo, o indica manualmente la columna de SKU en el paso 2.</div>`;
+  }
+  document.getElementById('download-note').innerHTML = noteHtml;
+
+  state.computedByDate[dateKeyStr] = results;
+  state.lastShownDate = dateKeyStr;
+  updateAccumNote();
+  completeStep(3);
+  activateStep(4);
+}
+
+function updateAccumNote(){
+  const el = document.getElementById('accum-note');
+  if(!el) return;
+  const n = Object.keys(state.computedByDate).length;
+  el.textContent = n>0
+    ? `El próximo Excel incluirá ${n} fecha${n===1?'':'s'} calculada${n===1?'':'s'} en esta sesión (se van sumando aunque cambies de archivo de Plan).`
+    : '';
+}
+
+document.getElementById('btn-calc').addEventListener('click', ()=>{
+  const dateKeyStr = document.getElementById('select-fecha').value;
+  if(!dateKeyStr) return;
+  const results = computeForDate(dateKeyStr);
+  renderResults(dateKeyStr, results);
+});
+
+document.getElementById('btn-calc-all').addEventListener('click', ()=>{
+  state.allDates.forEach(([k])=>{ state.computedByDate[k] = computeForDate(k); });
+  // Mostrar la última fecha calculada como vista previa (el Excel incluirá todas las fechas acumuladas)
+  const lastKey = state.allDates[state.allDates.length-1][0];
+  renderResults(lastKey, state.computedByDate[lastKey]);
+  document.getElementById('calc-note').innerHTML = '<div class="note ok">Se calcularon las '+state.allDates.length+' fechas del plan. Se muestra una vista previa; el Excel descargable incluirá todas.</div>';
+});
+
+document.getElementById('btn-reset-accum').addEventListener('click', ()=>{
+  const n = Object.keys(state.computedByDate).length;
+  if(n===0) return;
+  if(!confirm(`¿Borrar las ${n} fecha(s) ya calculadas en esta sesión? No se puede deshacer.`)) return;
+  state.computedByDate = {};
+  state.lastShownDate = null;
+  document.getElementById('summary-bar').innerHTML = '';
+  document.getElementById('results-body').innerHTML = '';
+  updateAccumNote();
+});
+
+/* ============ DESCARGA ============ */
+document.getElementById('btn-download').addEventListener('click', ()=>{
+  const plan = state.files.plan;
+  const wsData = [];
+  // Reconstruir encabezados originales + columna de Notas (K, o donde diga "nota") + columna auxiliar oculta de movimiento
+  const headerRow = plan.headers.map((h,i)=> h.startsWith('Columna ') ? '' : h);
+  let notasColIdx = plan.headers.findIndex(h=>h.toLowerCase().includes('nota'));
+  if(notasColIdx < 0) notasColIdx = 10; // columna K por defecto
+  headerRow[notasColIdx] = 'Notas';
+  const movColIdx = Math.max(plan.headers.length, notasColIdx+1);
+  headerRow[movColIdx] = 'Mov (auxiliar)';
+  wsData.push(headerRow);
+
+  // Índices de columnas de salida (usar las mismas letras que el plan si existen)
+  const baseColIdx = plan.headers.findIndex(h=>h.toLowerCase().includes('exist') && h.toLowerCase().includes('base'));
+  const wmsColIdx = plan.headers.findIndex(h=>h.toLowerCase().includes('exist') && h.toLowerCase().includes('wms'));
+  const diffColIdx = plan.headers.findIndex(h=>h.toLowerCase().includes('diferencia'));
+  const pctColIdx = plan.headers.findIndex(h=>h.toLowerCase().includes('exactitud'));
+  const statusColIdx = plan.headers.findIndex(h=>h.toLowerCase().includes('estatus'));
+
+  // Construir lookup de resultados por (dateKey, sku) con TODO lo acumulado en la sesión,
+  // no solo la última fecha calculada — así ninguna hoja ni fórmula previa se pierde.
+  const computedKeys = Object.keys(state.computedByDate);
+  let lookup = new Map();
+  computedKeys.forEach(k=>{
+    state.computedByDate[k].forEach(r=> lookup.set(k+'|'+r.sku, r));
+  });
+
+  // Primera fila de Excel (1-indexada, encabezado en fila 1) donde aparece cada combinación fecha+SKU.
+  // La hoja de cada día usará estas filas como referencia para sus fórmulas.
+  const firstRowForKey = new Map();
+
+  plan.rows.forEach((row, idx)=>{
+    const excelRow = idx + 2;
+    const raw = row[state.map.planFecha];
+    const d = excelSerialToDate(raw);
+    const k = d ? dateKey(d) : null;
+    const sku = normStr(row[state.map.planSku]);
+    const match = k ? lookup.get(k+'|'+sku) : null;
+    if(match && k){
+      const key = k+'|'+sku;
+      if(!firstRowForKey.has(key)) firstRowForKey.set(key, excelRow);
+    }
+
+    const outRow = plan.headers.map((h,i)=>{
+      let val = row[colLetter(i)];
+      if(match){
+        if(i===baseColIdx) val = match.base;
+        else if(i===wmsColIdx) val = match.wms;
+        else if(i===diffColIdx || i===pctColIdx || i===statusColIdx) val = null; // se llenan como fórmula abajo
+        else if(i===notasColIdx) val = null; // idem
+      }
+      if(val instanceof Date) return val;
+      return val===undefined ? null : val;
+    });
+    if(match) outRow[notasColIdx] = null; // se llena como fórmula abajo, aunque quede fuera de las columnas originales
+    outRow[movColIdx] = match ? !!match.tieneMovimiento : false;
+    wsData.push(outRow);
+  });
+
+  const ws = XLSX.utils.aoa_to_sheet(wsData);
+
+  // ============ FÓRMULAS: Diferencia, % Exactitud, Estatus y Notas se recalculan solos al editar cantidades ============
+  const baseL = baseColIdx>=0 ? colLetter(baseColIdx) : null;
+  const wmsL = wmsColIdx>=0 ? colLetter(wmsColIdx) : null;
+  const diffL = diffColIdx>=0 ? colLetter(diffColIdx) : null;
+  const pctL = pctColIdx>=0 ? colLetter(pctColIdx) : null;
+  const statusL = statusColIdx>=0 ? colLetter(statusColIdx) : null;
+  const notasL = colLetter(notasColIdx);
+  const movL = colLetter(movColIdx);
+
+  plan.rows.forEach((row, idx)=>{
+    const excelRow = idx + 2;
+    const raw = row[state.map.planFecha];
+    const d = excelSerialToDate(raw);
+    const k = d ? dateKey(d) : null;
+    const sku = normStr(row[state.map.planSku]);
+    if(!k || !lookup.has(k+'|'+sku)) return;
+    // Notas: si el SKU está en el plan base de movimientos, "Movimiento"; si no, vacío.
+    ws[notasL+excelRow] = { t:'str', f: `IF(${movL}${excelRow}=TRUE,"Movimiento","")` };
+    if(!baseL || !wmsL) return;
+    const diffExpr = diffL ? `${diffL}${excelRow}` : `(${wmsL}${excelRow}-${baseL}${excelRow})`;
+    const pctExpr = pctL ? `${pctL}${excelRow}` : `(100*(1-ABS(${diffExpr})/MAX(${baseL}${excelRow},${wmsL}${excelRow},1)))`;
+    if(diffL) ws[diffL+excelRow] = { t:'n', f: `${wmsL}${excelRow}-${baseL}${excelRow}` };
+    if(pctL) ws[pctL+excelRow] = { t:'n', f: `ROUND(100*(1-ABS(${diffExpr})/MAX(${baseL}${excelRow},${wmsL}${excelRow},1)),1)` };
+    if(statusL) ws[statusL+excelRow] = { t:'str', f: `IF(${pctExpr}>=100,"Exacto",IF(${pctExpr}>=90,"Baja",IF(${pctExpr}>=70,"Media","Alta")))` };
+  });
+
+  // Ocultar la columna auxiliar de movimiento (solo la usa la fórmula de Notas)
+  ws['!cols'] = ws['!cols'] || [];
+  ws['!cols'][movColIdx] = { hidden:true };
+
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, ws, 'PLAN');
+
+  // ============ HOJA(S) NUEVA(S) POR FECHA, ENLAZADAS A "PLAN" CON FÓRMULAS ============
+  // Estas hojas leen directamente las celdas de "PLAN": si editas cantidades en la hoja del
+  // mes, la hoja del día se actualiza sola. (Excel no soporta enlaces en dos sentidos entre
+  // celdas: si editas en la hoja del día, hazlo también en "PLAN" para que quede guardado.)
+  const cols = { skuCol: state.map.planSku, prodCol: state.map.planProducto, baseL, wmsL, diffL, pctL, statusL, notasL };
+  const usedNames = new Set(['PLAN']);
+  const addDateSheet = (label, dateKeyStr, rows)=>{
+    const name = uniqueSheetName(sanitizeSheetName(label), usedNames);
+    usedNames.add(name);
+    const wsDate = buildDateSheetWS(dateKeyStr, rows, firstRowForKey, cols);
+    XLSX.utils.book_append_sheet(wb, wsDate, name);
+  };
+
+  // Recorrer TODAS las fechas acumuladas en la sesión, en orden cronológico — incluidas las que
+  // se calcularon con un Plan anterior que ya no está cargado (esas quedan con valores fijos,
+  // sin fórmula en vivo, porque su fila de origen ya no existe en la hoja PLAN actual).
+  computedKeys
+    .slice()
+    .sort((a,b)=>{
+      const da = (state.allDates.find(([kk])=>kk===a)||[])[1] || dateFromKey(a);
+      const db = (state.allDates.find(([kk])=>kk===b)||[])[1] || dateFromKey(b);
+      return (da?da.getTime():0) - (db?db.getTime():0);
+    })
+    .forEach(k=>{
+      const dObj = state.allDates.find(([kk])=>kk===k);
+      const d = dObj ? dObj[1] : dateFromKey(k);
+      addDateSheet(fmtDate(d) || k, k, state.computedByDate[k]);
+    });
+
+  const suffix = computedKeys.length > 1
+    ? 'multiples_fechas'
+    : (()=>{
+        const onlyKey = computedKeys[0];
+        const dObj = state.allDates.find(([k])=>k===onlyKey);
+        const d = dObj ? dObj[1] : dateFromKey(onlyKey);
+        return d ? fmtDate(d).replace(/\//g,'-') : (onlyKey || 'resultado');
+      })();
+  XLSX.writeFile(wb, `PLAN_WMS_resultado_${suffix}.xlsx`);
+  document.getElementById('download-note').innerHTML += '<div class="note ok">Excel descargado. Diferencia, % Exactitud, Estatus y Notas son fórmulas: si editas Exist. base o Exist. WMS en la hoja PLAN, se recalculan solas ahí y también en la hoja del día correspondiente.</div>';
+});
+
+// Construye la hoja de una fecha, enlazada por fórmula a la fila correspondiente en "PLAN"
+function buildDateSheetWS(dateKeyStr, rows, firstRowForKey, cols){
+  const header = ['SKU','Producto','Exist. base','Exist. WMS','Diferencia','% Exactitud','Estatus','Notas'];
+  const sorted = rows.slice().sort((a,b)=> Math.abs(b.diff)-Math.abs(a.diff));
+  const aoa = [header, ...sorted.map(r=> [r.sku, r.producto, r.base, r.wms, r.diff, Math.round(r.pct*10)/10, r.status, r.tieneMovimiento ? 'Movimiento' : ''])];
+  const ws = XLSX.utils.aoa_to_sheet(aoa);
+
+  sorted.forEach((r, i)=>{
+    const excelRow = i + 2;
+    const planRow = firstRowForKey.get(dateKeyStr+'|'+r.sku);
+    if(!planRow) return; // sin fila fuente en PLAN: se deja el valor calculado tal cual
+    if(cols.skuCol) ws['A'+excelRow] = { t:'str', f: `PLAN!${cols.skuCol}${planRow}` };
+    if(cols.prodCol) ws['B'+excelRow] = { t:'str', f: `PLAN!${cols.prodCol}${planRow}` };
+    if(cols.baseL) ws['C'+excelRow] = { t:'n', f: `PLAN!${cols.baseL}${planRow}` };
+    if(cols.wmsL) ws['D'+excelRow] = { t:'n', f: `PLAN!${cols.wmsL}${planRow}` };
+    if(cols.diffL) ws['E'+excelRow] = { t:'n', f: `PLAN!${cols.diffL}${planRow}` };
+    else if(cols.baseL && cols.wmsL) ws['E'+excelRow] = { t:'n', f: `PLAN!${cols.wmsL}${planRow}-PLAN!${cols.baseL}${planRow}` };
+    if(cols.pctL) ws['F'+excelRow] = { t:'n', f: `PLAN!${cols.pctL}${planRow}` };
+    if(cols.statusL) ws['G'+excelRow] = { t:'str', f: `PLAN!${cols.statusL}${planRow}` };
+    if(cols.notasL) ws['H'+excelRow] = { t:'str', f: `PLAN!${cols.notasL}${planRow}` };
+  });
+  return ws;
+}
+
+// Los nombres de hoja de Excel no admiten : \ / ? * [ ] y tienen máximo 31 caracteres
+function sanitizeSheetName(name){
+  let s = String(name || 'Hoja').replace(/[:\\\/\?\*\[\]]/g, '-').trim();
+  if(s.length > 31) s = s.slice(0, 31);
+  if(!s) s = 'Hoja';
+  return s;
+}
+function uniqueSheetName(base, used){
+  if(!used.has(base)) return base;
+  let n = 2;
+  let candidate;
+  do{
+    const suffix = ` (${n})`;
+    candidate = base.slice(0, 31-suffix.length) + suffix;
+    n++;
+  } while(used.has(candidate));
+  return candidate;
+}
+
+/* ============ INIT ============ */
+setupDropzone('dz-plan','input-plan','plan');
+setupDropzone('dz-inv','input-inv','inv');
+setupDropzone('dz-base','input-base','base');
+setupDropzone('dz-planbase','input-planbase','planBase');
+</script>
+</body>
+</html>
