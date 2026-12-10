@@ -49,8 +49,8 @@ const statusCls = (e) => 'st-' + (e || 'Pendiente').split(' ')[0];
 async function boot() {
   await Store.init();
   loadAjustes();
-  const [inv, ex, mach] = await Promise.all([Store.getFile('inventario'), Store.getFile('existencias'), Store.getFile('machote')]);
-  S.inv = inv; S.ex = ex; S.mach = mach;
+  const [inv, ex, mach, mov] = await Promise.all([Store.getFile('inventario'), Store.getFile('existencias'), Store.getFile('machote'), Store.getFile('movimientos')]);
+  S.inv = inv; S.ex = ex; S.mach = mach; S.mov = mov;
   aplicarCampoExistencia();
   recomputeCatalogo();
   Store.onStatus(renderSync);
@@ -409,8 +409,7 @@ function subirMovimientos(fecha, lista) {
     let res;
     try { const X = await import('./excel.js'); res = await X.readMovimientosWorkbook(await X.readFileAsArrayBuffer(f)); }
     catch (e) { console.error(e); return toast('No pude leer el archivo: ' + e.message, 6000); }
-    const mov = new Map();
-    res.rows.forEach(r => { if (r.cantidad === 0) return; const o = mov.get(r.sku) || { cant: 0, dest: new Set() }; o.cant += r.cantidad || 0; if (r.destino) o.dest.add(r.destino); mov.set(r.sku, o); });
+    const mov = mapaMov(res.rows);
     const pend = lista.filter(c => vacio(c.fisico) && !c.ciclicoId);
     const marcar = pend.filter(c => mov.has(c.sku));
     const conCic = lista.filter(c => vacio(c.fisico) && c.ciclicoId && mov.has(c.sku));
@@ -419,14 +418,23 @@ function subirMovimientos(fecha, lista) {
       ${marcar.length ? `<div class="hint" style="margin:0">${marcar.map(c => `${h(c.sku)} ${h(c.producto)}`).join('<br>')}</div>` : ''}
       ${conCic.length ? `<p class="hint">${conCic.length} más están en movimiento pero ya tienen cíclico creado; esos no se marcan.</p>` : ''}`, 'Marcar');
     if (!ok || !marcar.length) return;
-    await Store.putMany('conteos', marcar.map(c => {
-      const m = mov.get(c.sku);
-      const txt = `En movimiento: ${fmt(m.cant, 2)}${m.dest.size ? ' · ' + [...m.dest].slice(0, 3).join(', ') : ''}`;
-      return { ...c, noRealizable: txt, movArchivo: f.name, obs: c.obs ? c.obs : 'No se puede realizar: en movimiento (cargas y descargas)' };
-    }));
+    await marcarMov(marcar, mov, f.name);
     toast(`${marcar.length} producto(s) marcados como en movimiento.`, 3500);
   };
   inp.click();
+}
+function mapaMov(rows) {
+  const mov = new Map();
+  rows.forEach(r => { if (r.cantidad === 0) return; const o = mov.get(r.sku) || { cant: 0, dest: new Set() }; o.cant += r.cantidad || 0; if (r.destino) o.dest.add(r.destino); mov.set(r.sku, o); });
+  return mov;
+}
+async function marcarMov(marcar, mov, nombre) {
+  if (!marcar.length) return;
+  await Store.putMany('conteos', marcar.map(c => {
+    const m = mov.get(c.sku);
+    const txt = `En movimiento: ${fmt(m.cant, 2)}${m.dest.size ? ' · ' + [...m.dest].slice(0, 3).join(', ') : ''}`;
+    return { ...c, noRealizable: txt, movArchivo: nombre, obs: c.obs ? c.obs : 'No se puede realizar: en movimiento (cargas y descargas)' };
+  }));
 }
 async function quitarMovimientos(lista) {
   const l = lista.filter(c => c.noRealizable);
@@ -1369,6 +1377,7 @@ function viewArchivos(v) {
     <div class="tbl-wrap" style="max-height:none"><table class="t"><tbody>
       <tr><td><b>Inventario WMS</b><div class="hint" style="margin:0">Id QR, SKU, Descripción, Cantidad, Lote, Posición</div></td><td>${f(S.inv)}</td><td><input type="file" accept=".xlsx" data-k="inventario"></td></tr>
       <tr><td><b>Existencias base</b><div class="hint" style="margin:0">Columnas 1, 2 y 3 (SKU, Producto, Lote) + Existencia en almacén y Existencia OK</div></td><td>${f(S.ex)}${S.ex?.columnas ? `<div class="hint" style="margin:2px 0 0">Almacén: ${h(S.ex.columnas.almacen)} · OK: ${h(S.ex.columnas.ok)}</div>` : ''}</td><td><input type="file" accept=".xlsx" data-k="existencias"></td></tr>
+      <tr><td><b>Cargas y descargas del día</b><div class="hint" style="margin:0">Destino, Cantidad, SKU, Producto. Los productos del plan de hoy que vengan aquí se marcan como en movimiento.</div></td><td>${f(S.mov)}</td><td><input type="file" accept=".xlsx,.xls" data-k="movimientos"></td></tr>
       <tr><td><b>Formato de cíclico (machote)</b><div class="hint" style="margin:0">Tu plantilla .xlsx para imprimir</div></td><td>${f(S.mach)}</td><td><input type="file" accept=".xlsx" data-k="machote"></td></tr>
     </tbody></table></div><div id="fileMsg"></div></div>
 
@@ -1446,6 +1455,19 @@ async function cargarArchivo(k, file) {
       S.ex = { ...meta, lotes: r.lotes, columnas: r.columnas, hoja: r.hoja, resumen: `hoja "${r.hoja}" · ${Object.keys(r.lotes).length} lotes` };
       aplicarCampoExistencia();
       await Store.setFile('existencias', S.ex);
+    } else if (k === 'movimientos') {
+      const r = await X.readMovimientosWorkbook(buf);
+      const mov = mapaMov(r.rows);
+      const hoy = today();
+      const lista = Store.all('conteos').filter(c => c.fecha === hoy);
+      const marcar = lista.filter(c => vacio(c.fisico) && !c.ciclicoId && !c.noRealizable && mov.has(c.sku));
+      await marcarMov(marcar, mov, file.name);
+      S.mov = { ...meta, resumen: `${mov.size} SKU en movimiento` };
+      await Store.setFile('movimientos', S.mov);
+      render();
+      const ya = Store.all('conteos').filter(c => c.fecha === hoy && c.noRealizable).length;
+      $('#fileMsg').innerHTML = `<div class="msg ok">${h(file.name)} cargado. ${lista.length ? `En el plan de hoy quedaron <b>${ya}</b> producto(s) como <b>No realizable (en movimiento)</b>${marcar.length !== ya ? ` (${marcar.length} nuevos)` : ''}. <a href="#plan">Ver en Plan</a>` : 'Hoy no hay conteos en el plan.'}</div>`;
+      return;
     } else {
       S.mach = { ...meta, buf, resumen: 'listo' };
       await Store.setFile('machote', S.mach);
