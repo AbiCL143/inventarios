@@ -126,6 +126,61 @@ export async function readExistenciasWorkbook(buffer) {
   return { lotes, hoja, columnas: { almacen: L(cAlm), ok: L(cOk), rechazado: L(cRech) } };
 }
 
+// Lee un plan mensual ya hecho (formato "Programa de Conteos": Día, Fecha, Sem., Código,
+// Producto, Clase, Exist. base, Exist. WMS al conteo, Conteo físico, Causa raíz, Responsable, Observaciones).
+export async function readPlanWorkbook(buffer) {
+  const X = window.XLSX;
+  if (!X) throw new Error('No cargó la librería SheetJS');
+  const norm = (v) => normText(v).replace(/[.\s]+/g, ' ').trim();
+  const wb = X.read(buffer, { type: 'array', dense: true, cellFormula: false, cellHTML: false, cellText: false, cellDates: false });
+  let hoja = null, hi = -1, rows = null;
+  const names = [...wb.SheetNames].sort((a, b) => (/programa|conteo|plan/i.test(b) ? 1 : 0) - (/programa|conteo|plan/i.test(a) ? 1 : 0));
+  for (const name of names) {
+    const r = X.utils.sheet_to_json(wb.Sheets[name], { header: 1, raw: true, defval: null, blankrows: false });
+    const i = r.slice(0, 20).findIndex(v => v && v.some(c => /^(codigo|sku)$/.test(norm(c))) && v.some(c => norm(c) === 'fecha'));
+    if (i >= 0) { hoja = name; hi = i; rows = r; break; }
+  }
+  if (!hoja) throw new Error('No encontré una hoja con los encabezados Fecha y Código (o SKU).');
+  const hv = rows[hi].map(norm);
+  const col = (re, not) => { const i = hv.findIndex(t => re.test(t) && !(not && not.test(t))); return i >= 0 ? i : null; };
+  const C = {
+    dia: col(/^dia$/), fecha: col(/^fecha$/), sem: col(/^sem/), sku: col(/^(codigo|sku)$/),
+    producto: col(/^(producto|descripcion)/), clase: col(/^clase$/), base: col(/base/),
+    wms: col(/wms/), fisico: col(/fisico/), causa: col(/^causa/), responsable: col(/^responsable/), obs: col(/^observ/),
+  };
+  const serial = (n) => new Date(Math.round((n - 25569) * 864e5)).toISOString().slice(0, 10);
+  const aFecha = (v) => {
+    if (v === null || v === undefined || v === '') return null;
+    if (typeof v === 'number') return serial(v);
+    const s = String(v).trim();
+    let m = /^(\d{4})-(\d{1,2})-(\d{1,2})/.exec(s); if (m) return `${m[1]}-${m[2].padStart(2, '0')}-${m[3].padStart(2, '0')}`;
+    m = /^(\d{1,2})[\/\-.](\d{1,2})[\/\-.](\d{2,4})$/.exec(s); if (m) { const y = m[3].length === 2 ? '20' + m[3] : m[3]; return `${y}-${m[2].padStart(2, '0')}-${m[1].padStart(2, '0')}`; }
+    return null;
+  };
+  const numN = (v) => (v === null || v === undefined || v === '') ? null : (typeof v === 'number' ? v : (Number.isFinite(parseFloat(v)) ? parseFloat(v) : null));
+  const txt = (v, esFecha) => {
+    if (v === null || v === undefined) return '';
+    if (typeof v === 'number' && esFecha && v > 40000 && v < 60000) { const f = serial(v); return `${f.slice(8, 10)}/${f.slice(5, 7)}/${f.slice(2, 4)}`; }
+    return String(v).trim();
+  };
+  const get = (v, k) => C[k] === null ? null : v[C[k]];
+  const out = [];
+  for (let i = hi + 1; i < rows.length; i++) {
+    const v = rows[i]; if (!v) continue;
+    const sku = txt(get(v, 'sku')); const fecha = aFecha(get(v, 'fecha'));
+    if (!sku || !fecha) continue;
+    const clase = txt(get(v, 'clase')).toUpperCase();
+    out.push({
+      dia: numN(get(v, 'dia')), fecha, sem: numN(get(v, 'sem')), sku, producto: txt(get(v, 'producto')),
+      clase: ['A', 'B', 'C'].includes(clase) ? clase : '', base: numN(get(v, 'base')),
+      wms: numN(get(v, 'wms')), fisico: numN(get(v, 'fisico')),
+      causa: txt(get(v, 'causa'), true), responsable: txt(get(v, 'responsable'), true), obs: txt(get(v, 'obs'), true),
+    });
+  }
+  if (!out.length) throw new Error(`La hoja "${hoja}" no tiene renglones con fecha y código.`);
+  return { hoja, rows: out };
+}
+
 // Arma los índices que usa el resto de la app según la existencia elegida en Ajustes.
 export function indicesExistencias(lotes, campo = 'almacen') {
   const loteIndex = {}, loteIndexMerma = {};

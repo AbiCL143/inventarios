@@ -80,6 +80,7 @@ function loadAjustes() {
   }
   S.aj = d; S.rules = makeLocationRules(d);
   if (S.nuevo.ciego === null) S.nuevo.ciego = false;
+  if (S.nuevo._mermaCampo !== d.campoExistencia) { S.nuevo.merma = (d.campoExistencia || 'almacen') !== 'ok'; S.nuevo._mermaCampo = d.campoExistencia; }
   const slot = $('#logoSlot');
   slot.innerHTML = d.logo ? `<img class="logo" src="${d.logo}" alt="Logo">` : `<a class="logo-ph" href="#archivos" title="Sube tu logo en Archivos y ajustes">Tu logo</a>`;
 }
@@ -102,7 +103,7 @@ function autoMap() {
   const m = new Map();
   const g = (k) => { let o = m.get(k); if (!o) m.set(k, o = { wms: 0, alm: 0 }); return o; };
   if (S.inv?.rows && S.rules) for (const r of S.inv.rows) {
-    if (!r.sku || S.rules.isRestos(r.ubicacion) || S.rules.isMerma(r.ubicacion)) continue;
+    if (!r.sku || S.rules.isRestos(r.ubicacion) || (!cuentaMerma() && S.rules.isMerma(r.ubicacion))) continue;
     g(r.sku).wms += num(r.cantidad);
   }
   const campo = S.aj.campoExistencia || 'almacen';
@@ -116,10 +117,22 @@ function autoDe(sku) {
 }
 const vacio = (x) => x === null || x === undefined || x === '';
 function conAuto(c) {
-  const a = autoDe(c.sku);
+  // Lo ya contado conserva sus datos; lo automático solo llena lo pendiente.
+  const a = vacio(c.fisico) ? autoDe(c.sku) : { wms: null, alm: null };
   return { ...c, wms: vacio(c.wms) ? a.wms : c.wms, alm: vacio(c.alm) ? a.alm : c.alm, _autoW: vacio(c.wms) && a.wms !== null, _autoA: vacio(c.alm) && a.alm !== null };
 }
 const nomCampo = () => (S.aj.campoExistencia === 'ok' ? 'Exist. OK' : 'Exist. almacén');
+// Con "Existencia en almacén" la merma sí se cuenta; con "Existencia OK" no.
+const cuentaMerma = () => (S.aj.campoExistencia || 'almacen') !== 'ok';
+// Merma de los SKU: WMS (posiciones de merma) vs existencias (columna Rechazado).
+function resumenMerma(skus) {
+  const set = new Set(skus || []);
+  if (!set.size || (!S.inv && !S.ex)) return null;
+  let wms = null, ex = null;
+  if (S.inv?.rows && S.rules) { wms = 0; for (const r of S.inv.rows) if (set.has(r.sku) && S.rules.isMerma(r.ubicacion)) wms += num(r.cantidad); }
+  if (S.ex?.lotes) { ex = 0; for (const l in S.ex.lotes) for (const m of S.ex.lotes[l]) if (set.has(m.sku)) ex += num(m.rech); }
+  return { wms, ex };
+}
 
 function recomputeCatalogo() {
   S.catalogo = clasificarABC(construirCatalogo({ loteIndex: S.ex?.loteIndex, inventario: S.inv?.rows }), S.aj.abc);
@@ -216,7 +229,8 @@ function viewPlan(v) {
   let html = `<div class="row" style="margin-bottom:12px">
       <label class="field">Mes del plan<input type="month" id="mesSel" value="${mes}"></label>
       <div class="grow"></div>
-      ${plan ? `<button class="btn only-pc" id="btnExport">${IC('download')} Exportar plan a Excel</button>
+      ${plan ? `<button class="btn only-pc" id="btnImpPlan2">${IC('upload')} Subir plan (Excel)</button>
+      <button class="btn only-pc" id="btnExport">${IC('download')} Exportar plan a Excel</button>
       <button class="btn only-pc" id="btnRegen">${IC('refresh')} Re-generar pendientes</button>` : ''}
     </div>`;
 
@@ -282,6 +296,7 @@ function viewPlan(v) {
   $('#btnAddNuevos') && ($('#btnAddNuevos').onclick = () => agregarNuevos(mes, nuevos));
   $('#btnIgnNuevos') && ($('#btnIgnNuevos').onclick = async () => { await Store.put('planes', { ...plan, ignorados: [...(plan.ignorados || []), ...nuevos.map(c => c.sku)] }); toast('Se ignorarán en este mes.'); });
   $('#btnExport') && ($('#btnExport').onclick = () => exportarPlanXlsx(mes));
+  $('#btnImpPlan2') && ($('#btnImpPlan2').onclick = () => importarPlan(mes));
   $('#btnRegen') && ($('#btnRegen').onclick = () => regenerarPendientes(mes));
   $('#btnCicDia').onclick = () => crearCiclicosDelDia(lista);
   $('#btnCiegoDia').onclick = () => imprimirConteoCiegoDia(lista);
@@ -292,13 +307,13 @@ function planRowHtml(c0, causas, resp) {
   const c = conAuto(c0);
   const e = evaluar(c, S.aj.abc);
   const cic = c.ciclicoId ? Store.get('ciclicos', c.ciclicoId) : null;
-  const opt = (arr, sel) => `<option value=""></option>` + arr.map(x => `<option ${x === sel ? 'selected' : ''}>${h(x)}</option>`).join('');
+  const opt = (arr0, sel) => { const arr = sel && !arr0.includes(sel) ? [...arr0, sel] : arr0; return `<option value=""></option>` + arr.map(x => `<option ${x === sel ? 'selected' : ''}>${h(x)}</option>`).join(''); };
   const auto = (v, a, t) => vacio(v) ? '<span class="muted">—</span>' : `${h(fmt(v, 2))}${a ? `<span class="auto" title="${t}">auto</span>` : ''}`;
   const tieneFis = !vacio(c.fisico);
   return `<tr data-id="${h(c.id)}">
     <td>${h(c.sku)}${c.origen === 'nuevo' ? ' <span class="badge b-nuevo">nuevo</span>' : ''}</td><td>${h(c.producto)}</td>
     <td><span class="badge b-${c.clase}">${c.clase}</span></td>
-    <td class="num">${auto(c.wms, c._autoW, 'Del inventario WMS cargado (sin merma ni restos)')}</td>
+    <td class="num">${auto(c.wms, c._autoW, cuentaMerma() ? 'Del inventario WMS cargado (incluye merma, sin restos)' : 'Del inventario WMS cargado (sin merma ni restos)')}</td>
     <td class="num">${auto(c.alm, c._autoA, 'Del archivo de existencias cargado')}</td>
     <td class="num fis-cell" data-c="fis">${tieneFis ? `<b>${h(fmt(c.fisico, 2))}</b>` : '<span class="muted" title="Se llena al terminar la captura">pendiente</span>'} <button class="btn ghost xs" data-a="editFis" title="Escribir a mano" aria-label="Editar físico">${IC('pencil')}</button></td>
     <td class="num" data-c="dif">${e.dif === null ? '' : fmt(e.dif, 2)}</td>
@@ -353,7 +368,9 @@ function planVacio(mes) {
   const desde = esActual && today() > primero ? today() : primero;
   if (!cat.length) {
     return `<div class="card"><h2>Aún no hay plan para ${nombreMes(mes)}</h2>
-      <p class="hint">Para generarlo necesito el catálogo de productos con existencia. Carga el archivo de <b>existencias base</b> (o el inventario WMS) en <a href="#archivos">Archivos y ajustes</a>.</p></div>`;
+      <p class="hint">Para generarlo necesito el catálogo de productos con existencia. Carga el archivo de <b>existencias base</b> (o el inventario WMS) en <a href="#archivos">Archivos y ajustes</a>.</p>
+      <p class="hint">¿Ya tienes el plan hecho en Excel? Súbelo y se usa tal cual como plan del mes.</p>
+      <button class="btn" id="btnImpPlan">${IC('upload')} Subir plan ya hecho (Excel)</button></div>`;
   }
   const dias = diasHabiles(mes, { desde, sabados: S.aj.sabados, festivos: S.aj.festivos });
   const cnt = { A: 0, B: 0, C: 0 }; cat.forEach(c => cnt[c.clase]++);
@@ -367,11 +384,65 @@ function planVacio(mes) {
       <div class="tile"><div class="k">Por día</div><div class="v" id="xDia">${dias.length ? Math.ceil(total / dias.length) : '—'}</div><div class="s">SKU aprox.</div></div>
     </div>
     <div class="row"><label class="field">Empieza el<input type="date" id="desde" value="${desde}" min="${primero}"></label>
-    <button class="btn pri big" id="btnGen">Generar plan</button></div></div>`;
+    <button class="btn pri big" id="btnGen">Generar plan</button>
+    <span class="hint" style="margin:0 4px">o</span>
+    <button class="btn big" id="btnImpPlan">${IC('upload')} Subir plan ya hecho (Excel)</button></div></div>`;
 }
 function bindPlanVacio(v, mes) {
+  const imp = $('#btnImpPlan'); if (imp) imp.onclick = () => importarPlan(mes);
   const b = $('#btnGen'); if (!b) return;
   b.onclick = () => generarPlan(mes, $('#desde').value);
+}
+
+// Sube un plan mensual ya hecho (Excel "Programa de Conteos") y lo usa como plan del mes.
+function importarPlan(mesSel) {
+  const inp = document.createElement('input');
+  inp.type = 'file'; inp.accept = '.xlsx,.xlsm,.xls';
+  inp.onchange = async () => {
+    const f = inp.files[0]; if (!f) return;
+    let res;
+    try {
+      const { readPlanWorkbook, readFileAsArrayBuffer } = await import('./excel.js');
+      res = await readPlanWorkbook(await readFileAsArrayBuffer(f));
+    } catch (e) { console.error(e); return toast('No pude leer el plan: ' + e.message, 6000); }
+    const porMes = {};
+    res.rows.forEach(r => porMes[r.fecha.slice(0, 7)] = (porMes[r.fecha.slice(0, 7)] || 0) + 1);
+    const mes = Object.keys(porMes).sort((a, b) => porMes[b] - porMes[a])[0];
+    const filas = res.rows.filter(r => r.fecha.slice(0, 7) === mes);
+    const skus = new Set(filas.map(r => r.sku));
+    const hechos = filas.filter(r => r.fisico !== null).length;
+    const previo = planDe(mes), previos = conteosDe(mes);
+    const ok = await confirmar('Subir plan mensual', `<p>Archivo <b>${h(f.name)}</b>, hoja "${h(res.hoja)}".</p>
+      <p><b>${filas.length}</b> conteos de <b>${skus.size}</b> SKU para <b>${nombreMes(mes)}</b>${hechos ? `, ${hechos} ya con conteo físico` : ''}.</p>
+      ${previo ? `<div class="msg warn">Ya hay un plan de ${nombreMes(mes)} con ${previos.length} conteos. Se reemplaza por el del archivo.</div>` : ''}
+      ${Object.keys(porMes).length > 1 ? `<p class="hint">Se ignoran ${res.rows.length - filas.length} renglones de otros meses.</p>` : ''}`, 'Usar este plan');
+    if (!ok) return;
+    const cat = new Map(S.catalogo.map(c => [c.sku, c]));
+    const todos = [...new Set([...diasHabiles(mes, { sabados: S.aj.sabados, festivos: S.aj.festivos }), ...filas.map(r => r.fecha)])].sort();
+    const k = {};
+    const conteos = filas.map(r => {
+      k[r.sku] = (k[r.sku] || 0) + 1;
+      const c0 = cat.get(r.sku);
+      const idx = todos.indexOf(r.fecha) + 1;
+      return {
+        id: `${mes}_${r.sku}_${k[r.sku]}`, mes, fecha: r.fecha, dia: r.dia ?? idx, sem: r.sem ?? Math.ceil(idx / 5),
+        sku: r.sku, producto: r.producto || c0?.producto || '', clase: r.clase || c0?.clase || 'C', base: r.base ?? c0?.base ?? null,
+        wms: r.wms, fisico: r.fisico, fechaReal: r.fisico !== null ? r.fecha : null,
+        causa: r.causa, responsable: r.responsable, obs: r.obs, origen: 'importado', ciclicoId: null,
+      };
+    });
+    const catalogo = [...skus].map(sku => {
+      const rs = conteos.filter(c => c.sku === sku), c0 = cat.get(sku);
+      return { sku, producto: rs[0].producto, base: rs[0].base ?? c0?.base ?? 0, clase: rs[0].clase, rank: c0?.rank ?? null, part: c0?.part ?? null, acum: c0?.acum ?? null, conteosMes: rs.length };
+    });
+    if (previos.length) await Store.delMany('conteos', previos.map(c => c.id));
+    await Store.put('planes', { id: mes, mes, desde: todos[0], dias: todos, creado: Date.now(), catalogo, ignorados: previo?.ignorados || [], importado: f.name });
+    await Store.putMany('conteos', conteos);
+    S.mes = mes; S.dia = null;
+    toast(`Plan de ${nombreMes(mes)} cargado: ${conteos.length} conteos.`, 4000);
+    render();
+  };
+  inp.click();
 }
 
 async function generarPlan(mes, desde) {
@@ -575,7 +646,7 @@ function construirCiclico({ tipo, criterio, rows, skus, titulo, fecha, contador,
   return {
     id: uid(), tipo, titulo, fecha, mes: fecha.slice(0, 7), contador, ciego, includeMerma, criterio, skus,
     rows: rows.map((r, i) => ({ i, id_qr: r.id_qr || '', sku: r.sku || '', descripcion: r.descripcion || '', cantidad: r.cantidad === '' ? null : num(r.cantidad), lote: r.lote || '', ubicacion: r.ubicacion || '' })),
-    lotes, mermaLotes, planRefs: [], estado: 'abierto', creado: Date.now(),
+    lotes, mermaLotes, merma: resumenMerma(skus), planRefs: [], estado: 'abierto', creado: Date.now(),
   };
 }
 
@@ -636,9 +707,9 @@ async function crearCiclicosDelDia(lista) {
   if (!pend.length) return toast('Todos los conteos de este día ya tienen cíclico o ya están contados.');
   const cics = [], refs = new Map(), sinInv = [];
   for (const c of pend) {
-    const rows = filtrarInventario(S.inv.rows, { tipo: 'producto', skus: [c.sku] }, S.rules, false);
+    const rows = filtrarInventario(S.inv.rows, { tipo: 'producto', skus: [c.sku] }, S.rules, cuentaMerma());
     if (!rows.length) { sinInv.push(c.sku); }
-    const cic = construirCiclico({ tipo: 'producto', criterio: { tipo: 'producto', skus: [c.sku] }, rows, skus: [c.sku], titulo: c.producto || c.sku, fecha: c.fecha, contador: '', ciego: false, includeMerma: false });
+    const cic = construirCiclico({ tipo: 'producto', criterio: { tipo: 'producto', skus: [c.sku] }, rows, skus: [c.sku], titulo: c.producto || c.sku, fecha: c.fecha, contador: '', ciego: false, includeMerma: cuentaMerma() });
     cic.origenPlan = true;
     cics.push(cic); refs.set(cic.id, [c]);
   }
@@ -702,6 +773,7 @@ function viewCapturaDetalle(v, r) {
       <button class="btn" id="btnScan" title="Escanear QR o código">${IC('scan')}</button>
       <label class="chk"><input type="checkbox" id="soloPend" ${F.soloPend ? 'checked' : ''}> Pendientes</label></div>
   </div>
+  ${leyendaMerma(cic)}
   <div id="capRows">${rows.map(row => capRowHtml(cic, row, caps.get(`${cic.id}__${row.i}`))).join('') || (cic.rows.length ? '<p class="hint">Sin renglones con ese filtro.</p>' : '<div class="card empty"><div class="big">' + IC('inbox') + '</div>El sistema no tiene tarimas de este producto fuera de merma y restos.<p class="hint">Si lo encuentras en piso, usa “Agregar producto encontrado”. Si no hay nada, termina el cíclico: contará como 0.</p></div>')}</div>
   ${extras.length ? `<h3>Encontrado en piso (no estaba en el sistema)</h3>${extras.map(x => extraHtml(x)).join('')}` : ''}
   <div class="card" style="margin-top:16px">
@@ -731,6 +803,19 @@ function viewCapturaDetalle(v, r) {
   $('#btnPrintCiego').onclick = () => imprimirCiclico(cic, true);
   $('#btnDel').onclick = () => eliminarCiclico(cic);
   bindCapRows(cic);
+}
+
+function leyendaMerma(cic) {
+  if (!cuentaMerma()) return '';
+  const m = (cic.merma && (cic.merma.wms !== null || cic.merma.ex !== null)) ? cic.merma : resumenMerma(cic.skus);
+  if (!m) return '';
+  const f = (v) => v === null ? '—' : h(fmt(v, 2));
+  let estado = '';
+  if (m.wms !== null && m.ex !== null) {
+    const d = num(m.wms) - num(m.ex);
+    estado = Math.abs(d) < 0.005 ? `<b class="ok-t">${IC('check')} Coinciden</b>` : `<b class="bad-t">No coinciden (dif. ${d > 0 ? '+' : ''}${h(fmt(d, 2))})</b>`;
+  }
+  return `<div class="merma-leg"><span class="lbl">MERMA</span> WMS = <b>${f(m.wms)}</b> · Existencias = <b>${f(m.ex)}</b> ${estado ? '· ' + estado : ''}${cic.includeMerma ? '' : '<div class="hint" style="margin:2px 0 0">Este cíclico no incluye las posiciones de merma.</div>'}</div>`;
 }
 
 function capRowHtml(cic, row, cap) {
@@ -1037,7 +1122,7 @@ function viewArchivos(v) {
     <h3>Tu nombre</h3>
     <div class="row"><label class="field grow">Se muestra arriba (si inicias sesión con Google se usa el de tu cuenta)<input type="text" id="aNombre" value="${h(A.nombre || '')}" placeholder="Ej. Abigail"></label></div>
     <h3>Existencia que se usa por defecto</h3>
-    <p class="hint">Del archivo de existencias se toma esta columna para el plan (ABC) y para la tabla de lotes del cíclico.</p>
+    <p class="hint">Del archivo de existencias se toma esta columna para el plan (ABC) y para la tabla de lotes del cíclico. Con <b>Existencia en almacén</b> la merma se cuenta (y en la captura ves la merma del WMS contra la de existencias). Con <b>Existencia OK</b> la merma no se cuenta.</p>
     <div class="row" style="gap:18px">
       <label class="chk"><input type="radio" name="aCampo" value="almacen" ${A.campoExistencia !== 'ok' ? 'checked' : ''}> Existencia en almacén</label>
       <label class="chk"><input type="radio" name="aCampo" value="ok" ${A.campoExistencia === 'ok' ? 'checked' : ''}> Existencia OK</label>
