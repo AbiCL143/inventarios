@@ -201,6 +201,7 @@ export function asignarDias(items, dias, carga) {
 export function evaluar(conteo, abc) {
   const tol = (abc[conteo.clase] || abc.C).tolerancia;
   if (conteo.fisico === null || conteo.fisico === undefined || conteo.fisico === '') {
+    if (conteo.noRealizable) return { dif: null, exact: null, estatus: 'No realizable (en movimiento)' };
     return { dif: null, exact: null, estatus: conteo.fecha < today() ? 'Vencido' : 'Pendiente' };
   }
   const wms = num(conteo.wms), fis = num(conteo.fisico);

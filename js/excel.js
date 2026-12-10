@@ -181,6 +181,31 @@ export async function readPlanWorkbook(buffer) {
   return { hoja, rows: out };
 }
 
+// Lee el plan del día de cargas y descargas (DESTINO, CANTIDAD, SKU, PRODUCTO).
+export async function readMovimientosWorkbook(buffer) {
+  const X = window.XLSX;
+  if (!X) throw new Error('No cargó la librería SheetJS');
+  const limpia = (v) => (v === null || v === undefined) ? '' : String(v).replace(/[\s ]+/g, ' ').trim();
+  const norm = (v) => normText(limpia(v));
+  const wb = X.read(buffer, { type: 'array', dense: true, cellFormula: false, cellHTML: false, cellText: false });
+  for (const name of wb.SheetNames) {
+    const rows = X.utils.sheet_to_json(wb.Sheets[name], { header: 1, raw: true, defval: null, blankrows: false });
+    const hi = rows.slice(0, 20).findIndex(r => r && r.some(c => /^(sku|codigo|item\/sku|clave)$/.test(norm(c))));
+    if (hi < 0) continue;
+    const hv = rows[hi].map(norm);
+    const col = (re) => { const i = hv.findIndex(t => re.test(t)); return i >= 0 ? i : null; };
+    const cS = col(/^(sku|codigo|item\/sku|clave)$/), cQ = col(/cantidad/), cD = col(/destino|cliente|origen|proveedor/), cP = col(/producto|descripcion/), cT = col(/^(tipo|movimiento|operacion)/);
+    const out = [];
+    for (let i = hi + 1; i < rows.length; i++) {
+      const r = rows[i]; if (!r) continue;
+      const sku = limpia(r[cS]); if (!sku) continue;
+      out.push({ sku, cantidad: cQ !== null ? (parseFloat(r[cQ]) || 0) : null, destino: cD !== null ? limpia(r[cD]) : '', producto: cP !== null ? limpia(r[cP]) : '', tipo: cT !== null ? limpia(r[cT]) : '' });
+    }
+    return { hoja: name, rows: out };
+  }
+  throw new Error('No encontré una hoja con la columna SKU.');
+}
+
 // Arma los índices que usa el resto de la app según la existencia elegida en Ajustes.
 export function indicesExistencias(lotes, campo = 'almacen') {
   const loteIndex = {}, loteIndexMerma = {};

@@ -287,9 +287,12 @@ function viewPlan(v) {
   const causas = S.aj.causas, resp = S.aj.responsables;
   html += `<div class="card"><div class="row" style="align-items:center">
       <h2 class="grow">${S.dia ? fechaLarga(S.dia) : ''} · ${lista.length} conteo(s)</h2>
+      <button class="btn" id="btnAddDia">${IC('plus')} Agregar productos al día</button>
+      <button class="btn" id="btnMovDia">${IC('upload')} Cargas y descargas</button>
       <button class="btn" id="btnCiegoDia">${IC('printer')} Hoja de conteo ciego</button>
       <button class="btn pri" id="btnCicDia">${IC('plus')} Crear cíclicos del día</button>
     </div>
+    ${lista.some(c => c.noRealizable) ? `<div class="msg warn row" style="align-items:center"><span class="grow">${lista.filter(c => c.noRealizable).length} producto(s) de este día no se pueden contar porque están en movimiento (cargas y descargas).</span><button class="btn xs" id="btnQuitMov">Quitar marcas</button></div>` : ''}
     <p class="hint">Exist. WMS y ${nomCampo()} se llenan solos con los archivos cargados. El físico se llena al terminar la captura en el celular (o con el lápiz si contaste a mano).</p>
     <div class="tbl-wrap"><table class="t"><thead><tr><th>Código</th><th>Producto</th><th>Clase</th><th>Exist. WMS</th><th>${nomCampo()}</th><th>Físico</th><th>Dif.</th><th>% Exact.</th><th>Estatus</th><th class="only-pc">Causa raíz</th><th class="only-pc">Responsable</th><th class="only-pc">Observaciones</th><th class="only-pc">Coincidencia por lote</th><th>Cíclico</th></tr></thead><tbody>
     ${lista.map(c => planRowHtml(c, causas, resp)).join('')}
@@ -308,6 +311,9 @@ function viewPlan(v) {
   $('#btnRegen') && ($('#btnRegen').onclick = () => regenerarPendientes(mes));
   $('#btnCicDia').onclick = () => crearCiclicosDelDia(lista);
   $('#btnCiegoDia').onclick = () => imprimirConteoCiegoDia(lista);
+  $('#btnMovDia').onclick = () => subirMovimientos(S.dia, lista);
+  $('#btnAddDia').onclick = () => agregarAlDia(mes, S.dia);
+  $('#btnQuitMov') && ($('#btnQuitMov').onclick = () => quitarMovimientos(lista));
   bindPlanTable(v);
 }
 
@@ -348,7 +354,7 @@ function planRowHtml(c0, causas, resp) {
     <td class="num fis-cell" data-c="fis">${tieneFis ? `<b>${h(fmt(c.fisico, 2))}</b>` : '<span class="muted" title="Se llena al terminar la captura">pendiente</span>'} <button class="btn ghost xs" data-a="editFis" title="Escribir a mano" aria-label="Editar físico">${IC('pencil')}</button></td>
     <td class="num" data-c="dif">${e.dif === null ? '' : fmt(e.dif, 2)}</td>
     <td class="num" data-c="exact">${e.exact === null ? '' : pct(e.exact)}</td>
-    <td data-c="st"><span class="badge ${statusCls(e.estatus)}">${e.estatus}</span></td>
+    <td data-c="st"><span class="badge ${statusCls(e.estatus)}" ${c.noRealizable ? `title="${h(c.noRealizable)}"` : ''}>${e.estatus}</span>${c.adelantado ? ` <span class="badge b-nuevo" title="Era del ${h(c.adelantado)}">adelantado</span>` : ''}${c.origen === 'agregado' ? ' <span class="badge b-nuevo">agregado</span>' : ''}</td>
     <td class="only-pc"><select data-f="causa">${opt(causas, c.causa)}</select></td>
     <td class="only-pc"><select data-f="responsable">${opt(resp, c.responsable)}</select></td>
     <td class="only-pc"><input type="text" data-f="obs" value="${h(c.obs || '')}" style="width:180px"></td>
@@ -364,6 +370,7 @@ function bindPlanTable(v) {
     let nc = { ...c, [f]: val };
     if (f === 'fisico') {
       if (val !== null) {
+        delete nc.noRealizable;
         const a = autoDe(c.sku);
         if (vacio(nc.wms) && a.wms !== null) nc.wms = a.wms;   // foto del WMS al momento del conteo
         if (vacio(nc.alm) && a.alm !== null) nc.alm = a.alm;
@@ -391,6 +398,94 @@ function bindPlanTable(v) {
     };
   };
   $$('tr[data-id]', v).forEach(bindRow);
+}
+
+// ---- Cargas y descargas del día: los SKU en movimiento no se pueden contar ----
+function subirMovimientos(fecha, lista) {
+  const inp = document.createElement('input');
+  inp.type = 'file'; inp.accept = '.xlsx,.xlsm,.xls';
+  inp.onchange = async () => {
+    const f = inp.files[0]; if (!f) return;
+    let res;
+    try { const X = await import('./excel.js'); res = await X.readMovimientosWorkbook(await X.readFileAsArrayBuffer(f)); }
+    catch (e) { console.error(e); return toast('No pude leer el archivo: ' + e.message, 6000); }
+    const mov = new Map();
+    res.rows.forEach(r => { if (r.cantidad === 0) return; const o = mov.get(r.sku) || { cant: 0, dest: new Set() }; o.cant += r.cantidad || 0; if (r.destino) o.dest.add(r.destino); mov.set(r.sku, o); });
+    const pend = lista.filter(c => vacio(c.fisico) && !c.ciclicoId);
+    const marcar = pend.filter(c => mov.has(c.sku));
+    const conCic = lista.filter(c => vacio(c.fisico) && c.ciclicoId && mov.has(c.sku));
+    const ok = await confirmar('Cargas y descargas', `<p>Archivo <b>${h(f.name)}</b>: ${mov.size} SKU en movimiento.</p>
+      <p><b>${marcar.length}</b> producto(s) del ${fechaLarga(fecha)} se marcarán como <b>No realizable (en movimiento)</b>.</p>
+      ${marcar.length ? `<div class="hint" style="margin:0">${marcar.map(c => `${h(c.sku)} ${h(c.producto)}`).join('<br>')}</div>` : ''}
+      ${conCic.length ? `<p class="hint">${conCic.length} más están en movimiento pero ya tienen cíclico creado; esos no se marcan.</p>` : ''}`, 'Marcar');
+    if (!ok || !marcar.length) return;
+    await Store.putMany('conteos', marcar.map(c => {
+      const m = mov.get(c.sku);
+      const txt = `En movimiento: ${fmt(m.cant, 2)}${m.dest.size ? ' · ' + [...m.dest].slice(0, 3).join(', ') : ''}`;
+      return { ...c, noRealizable: txt, movArchivo: f.name, obs: c.obs ? c.obs : 'No se puede realizar: en movimiento (cargas y descargas)' };
+    }));
+    toast(`${marcar.length} producto(s) marcados como en movimiento.`, 3500);
+  };
+  inp.click();
+}
+async function quitarMovimientos(lista) {
+  const l = lista.filter(c => c.noRealizable);
+  if (!l.length) return;
+  if (!await confirmar('Quitar marcas', `<p>Se quita la marca de movimiento a ${l.length} producto(s) para que se puedan contar.</p>`, 'Quitar')) return;
+  await Store.putMany('conteos', l.map(c => { const { noRealizable, movArchivo, ...r } = c; if (r.obs === 'No se puede realizar: en movimiento (cargas y descargas)') r.obs = ''; return r; }));
+}
+
+// ---- Agregar productos al día (adelantar uno de otro día o uno extra) ----
+async function agregarAlDia(mes, fecha) {
+  const plan = planDe(mes); if (!plan || !fecha) return;
+  const opts = new Map();
+  (plan.catalogo || []).forEach(c => opts.set(c.sku, c));
+  S.catalogo.forEach(c => { if (!opts.has(c.sku)) opts.set(c.sku, c); });
+  const sel = [];
+  const body = `<p class="hint" style="margin:0">Busca el producto. Si tiene un conteo pendiente otro día del mes, se adelanta a este día; si no, se agrega como conteo extra.</p>
+    <div class="row" style="gap:6px;flex-wrap:nowrap"><input type="search" id="adBus" list="dlAd" class="grow" placeholder="SKU o producto" style="min-width:0"><button class="btn" id="adAdd" type="button">Agregar</button></div>
+    <datalist id="dlAd">${[...opts.values()].map(c => `<option value="${h(c.sku)}">${h(c.producto)}</option>`).join('')}</datalist>
+    <div id="adList" class="ad-list"><span class="hint">Aún no agregas productos.</span></div>`;
+  const pinta = (d) => {
+    $('#adList', d).innerHTML = sel.length ? sel.map((x, i) => `<div class="ad-it"><div class="grow"><b>${h(x.sku)}</b> · ${h(x.producto)}<div class="hint" style="margin:0">${x.mover ? `Se adelanta el conteo del ${fechaLarga(x.mover.fecha)}` : 'Conteo extra (no estaba pendiente en otro día)'}</div></div><button class="btn ghost xs" data-q="${i}" aria-label="Quitar">${IC('x')}</button></div>`).join('') : '<span class="hint">Aún no agregas productos.</span>';
+    $$('[data-q]', d).forEach(b => b.onclick = () => { sel.splice(+b.dataset.q, 1); pinta(d); });
+  };
+  const p = dialog(`Agregar al ${fechaLarga(fecha)}`, body, [{ label: 'Cancelar' }, {
+    label: 'Guardar', cls: 'pri', onClick: async () => {
+      if (!sel.length) { toast('Agrega al menos un producto.'); return false; }
+      const todos = plan.dias || [];
+      const posDe = (f) => { const i = todos.indexOf(f) + 1; return { dia: i || null, sem: i ? Math.ceil(i / 5) : null }; };
+      const k = maxK(mes), out = [];
+      for (const x of sel) {
+        if (x.mover) out.push({ ...x.mover, fecha, ...posDe(fecha), adelantado: x.mover.fecha });
+        else {
+          k[x.sku] = (k[x.sku] || 0) + 1;
+          out.push({ id: `${mes}_${x.sku}_${k[x.sku]}`, mes, fecha, ...posDe(fecha), sku: x.sku, producto: x.producto, clase: x.clase || 'C', base: x.base ?? null, wms: null, fisico: null, causa: '', responsable: '', obs: '', origen: 'agregado', ciclicoId: null });
+        }
+      }
+      await Store.putMany('conteos', out);
+      if (sel.some(x => !(plan.catalogo || []).some(c => c.sku === x.sku))) {
+        await Store.put('planes', { ...plan, catalogo: [...plan.catalogo, ...sel.filter(x => !plan.catalogo.some(c => c.sku === x.sku)).map(x => slimCat(opts.get(x.sku)))] });
+      }
+      toast(`${out.length} producto(s) agregados al día.`);
+    },
+  }]);
+  const d = $('#dlg');
+  const add = () => {
+    const q = $('#adBus', d).value.trim(); if (!q) return;
+    let c = opts.get(q);
+    if (!c) { const nq = normText(q); const m = [...opts.values()].filter(o => normText(o.sku).includes(nq) || normText(o.producto).includes(nq)); if (m.length === 1) c = m[0]; else return toast(m.length ? `${m.length} coincidencias: elige una de la lista.` : 'No encontré ese producto.'); }
+    if (sel.some(x => x.sku === c.sku)) return toast('Ya está en la lista.');
+    if (conteosDe(mes).some(x => x.sku === c.sku && x.fecha === fecha)) return toast('Ese producto ya está en este día.');
+    const mover = conteosDe(mes).filter(x => x.sku === c.sku && x.fecha !== fecha && vacio(x.fisico) && !x.ciclicoId && !x.noRealizable && x.fecha > fecha).sort((a, b) => a.fecha.localeCompare(b.fecha))[0]
+      || conteosDe(mes).filter(x => x.sku === c.sku && x.fecha !== fecha && vacio(x.fisico) && !x.ciclicoId && !x.noRealizable).sort((a, b) => b.fecha.localeCompare(a.fecha))[0] || null;
+    sel.push({ sku: c.sku, producto: c.producto, clase: c.clase, base: c.base, mover });
+    $('#adBus', d).value = ''; pinta(d); $('#adBus', d).focus();
+  };
+  $('#adAdd', d).onclick = add;
+  $('#adBus', d).onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); add(); } };
+  $('#adBus', d).onchange = () => { if (opts.has($('#adBus', d).value.trim())) add(); };
+  await p;
 }
 
 function planVacio(mes) {
@@ -736,7 +831,7 @@ async function guardarCiclicosConPlan(cics, refsForzadas = null) {
 
 async function crearCiclicosDelDia(lista) {
   if (!S.inv) return toast('Carga el inventario WMS en Archivos para crear los cíclicos.');
-  const pend = lista.filter(c => !c.ciclicoId && (c.fisico === null || c.fisico === undefined || c.fisico === ''));
+  const pend = lista.filter(c => !c.ciclicoId && !c.noRealizable && (c.fisico === null || c.fisico === undefined || c.fisico === ''));
   if (!pend.length) return toast('Todos los conteos de este día ya tienen cíclico o ya están contados.');
   const cics = [], refs = new Map(), sinInv = [];
   for (const c of pend) {
