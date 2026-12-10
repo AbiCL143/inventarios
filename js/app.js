@@ -267,6 +267,11 @@ function viewPlan(v) {
     <div class="tile"><div class="k">Vencidos</div><div class="v" style="color:var(--amber)">${k.vencidos}</div><div class="s">sin contar</div></div>
   </div>`;
 
+  // ---- buscador por producto / SKU ----
+  html += `<div class="card plan-bus"><div class="row" style="align-items:center;gap:8px">${IC('search')}
+      <input type="search" id="planBus" class="grow" placeholder="Buscar producto o SKU para ver todos los días que le tocó cíclico" value="${h(S.planBus || '')}" style="min-width:0"></div>
+      <div id="busRes"></div></div>`;
+
   // ---- días ----
   const byDay = new Map();
   conteos.forEach(c => { if (!byDay.has(c.fecha)) byDay.set(c.fecha, []); byDay.get(c.fecha).push(c); });
@@ -286,13 +291,16 @@ function viewPlan(v) {
       <button class="btn pri" id="btnCicDia">${IC('plus')} Crear cíclicos del día</button>
     </div>
     <p class="hint">Exist. WMS y ${nomCampo()} se llenan solos con los archivos cargados. El físico se llena al terminar la captura en el celular (o con el lápiz si contaste a mano).</p>
-    <div class="tbl-wrap"><table class="t"><thead><tr><th>Código</th><th>Producto</th><th>Clase</th><th>Exist. WMS</th><th>${nomCampo()}</th><th>Físico</th><th>Dif.</th><th>% Exact.</th><th>Estatus</th><th class="only-pc">Causa raíz</th><th class="only-pc">Responsable</th><th class="only-pc">Observaciones</th><th>Cíclico</th></tr></thead><tbody>
+    <div class="tbl-wrap"><table class="t"><thead><tr><th>Código</th><th>Producto</th><th>Clase</th><th>Exist. WMS</th><th>${nomCampo()}</th><th>Físico</th><th>Dif.</th><th>% Exact.</th><th>Estatus</th><th class="only-pc">Causa raíz</th><th class="only-pc">Responsable</th><th class="only-pc">Observaciones</th><th class="only-pc">Coincidencia por lote</th><th>Cíclico</th></tr></thead><tbody>
     ${lista.map(c => planRowHtml(c, causas, resp)).join('')}
     </tbody></table></div></div>`;
 
   v.innerHTML = html;
   $('#mesSel').onchange = (e) => { S.mes = e.target.value; S.dia = null; render(); };
   $$('#days .day').forEach(d => d.onclick = () => { S.dia = d.dataset.f; render(); });
+  let tb = null;
+  $('#planBus').oninput = (e) => { clearTimeout(tb); tb = setTimeout(() => { S.planBus = e.target.value; pintarBusqueda(); }, 200); };
+  pintarBusqueda();
   $('#btnAddNuevos') && ($('#btnAddNuevos').onclick = () => agregarNuevos(mes, nuevos));
   $('#btnIgnNuevos') && ($('#btnIgnNuevos').onclick = async () => { await Store.put('planes', { ...plan, ignorados: [...(plan.ignorados || []), ...nuevos.map(c => c.sku)] }); toast('Se ignorarán en este mes.'); });
   $('#btnExport') && ($('#btnExport').onclick = () => exportarPlanXlsx(mes));
@@ -301,6 +309,28 @@ function viewPlan(v) {
   $('#btnCicDia').onclick = () => crearCiclicosDelDia(lista);
   $('#btnCiegoDia').onclick = () => imprimirConteoCiegoDia(lista);
   bindPlanTable(v);
+}
+
+// Muestra, para cada SKU que coincide, todos sus conteos (todos los meses).
+function pintarBusqueda() {
+  const box = $('#busRes'); if (!box) return;
+  const q = normText(S.planBus || '');
+  if (q.length < 2) { box.innerHTML = ''; return; }
+  const all = Store.all('conteos').filter(c => normText(c.sku).includes(q) || normText(c.producto).includes(q));
+  if (!all.length) { box.innerHTML = '<p class="hint" style="margin:8px 0 0">Sin resultados.</p>'; return; }
+  const porSku = new Map();
+  all.forEach(c => { if (!porSku.has(c.sku)) porSku.set(c.sku, []); porSku.get(c.sku).push(c); });
+  const skus = [...porSku.keys()].sort();
+  box.innerHTML = (skus.length > 15 ? `<p class="hint" style="margin:8px 0 0">${skus.length} productos coinciden; se muestran 15. Escribe más para afinar.</p>` : '') + skus.slice(0, 15).map(sku => {
+    const l = porSku.get(sku).sort((a, b) => a.fecha.localeCompare(b.fecha));
+    const hechos = l.filter(c => !vacio(c.fisico)).length;
+    return `<div class="bus-sku"><div class="row" style="align-items:baseline;gap:8px"><b>${h(sku)}</b><span class="grow">${h(l[0].producto || '')}</span><span class="badge b-${l[0].clase}">${l[0].clase}</span><span class="hint" style="margin:0">${l.length} conteo(s) · ${hechos} hecho(s)</span></div>
+      <div class="tbl-wrap"><table class="t"><thead><tr><th>Fecha</th><th>Exist. WMS</th><th>Físico</th><th>Dif.</th><th>% Exact.</th><th>Estatus</th><th>Cíclico</th></tr></thead><tbody>
+      ${l.map(c0 => { const c = conAuto(c0), e = evaluar(c, S.aj.abc), cic = c.ciclicoId ? Store.get('ciclicos', c.ciclicoId) : null;
+        return `<tr><td><a href="#plan" data-go="${h(c.mes)}|${h(c.fecha)}">${fechaLarga(c.fecha)}</a></td><td class="num">${vacio(c.wms) ? '—' : fmt(c.wms, 2)}</td><td class="num">${vacio(c.fisico) ? '<span class="muted">pendiente</span>' : fmt(c.fisico, 2)}</td><td class="num">${e.dif === null ? '' : fmt(e.dif, 2)}</td><td class="num">${e.exact === null ? '' : pct(e.exact)}</td><td><span class="badge ${statusCls(e.estatus)}">${e.estatus}</span></td><td>${cic ? `<a href="#captura/${cic.id}">${cic.estado === 'terminado' ? 'ver' : 'abrir'}</a>` : '—'}</td></tr>`; }).join('')}
+      </tbody></table></div></div>`;
+  }).join('');
+  $$('[data-go]', box).forEach(a => a.onclick = (ev) => { ev.preventDefault(); const [m, f] = a.dataset.go.split('|'); S.mes = m; S.dia = f; render(); setTimeout(() => $('#days .day.on')?.scrollIntoView({ block: 'nearest', inline: 'center' }), 50); });
 }
 
 function planRowHtml(c0, causas, resp) {
@@ -322,6 +352,7 @@ function planRowHtml(c0, causas, resp) {
     <td class="only-pc"><select data-f="causa">${opt(causas, c.causa)}</select></td>
     <td class="only-pc"><select data-f="responsable">${opt(resp, c.responsable)}</select></td>
     <td class="only-pc"><input type="text" data-f="obs" value="${h(c.obs || '')}" style="width:180px"></td>
+    <td class="only-pc lote-cell">${celdaLotes(c)}</td>
     <td>${cic ? `<a href="#captura/${cic.id}">${cic.estado === 'terminado' ? 'ver' : 'abrir'}</a>` : '—'}</td></tr>`;
 }
 
@@ -348,6 +379,8 @@ function bindPlanTable(v) {
   };
   const bindRow = (tr) => {
     $$('[data-f]', tr).forEach(bindInp);
+    const rl = $('[data-a=revLotes]', tr);
+    if (rl) rl.onclick = () => { const c = Store.get('conteos', tr.dataset.id); if (c) verLotes(c); };
     const b = $('[data-a=editFis]', tr);
     if (b) b.onclick = () => {
       const c = Store.get('conteos', tr.dataset.id); if (!c) return;
@@ -646,7 +679,7 @@ function construirCiclico({ tipo, criterio, rows, skus, titulo, fecha, contador,
   return {
     id: uid(), tipo, titulo, fecha, mes: fecha.slice(0, 7), contador, ciego, includeMerma, criterio, skus,
     rows: rows.map((r, i) => ({ i, id_qr: r.id_qr || '', sku: r.sku || '', descripcion: r.descripcion || '', cantidad: r.cantidad === '' ? null : num(r.cantidad), lote: r.lote || '', ubicacion: r.ubicacion || '' })),
-    lotes, mermaLotes, merma: resumenMerma(skus), planRefs: [], estado: 'abierto', creado: Date.now(),
+    lotes, mermaLotes, merma: resumenMerma(skus), exLotes: exLotesDe(skus), planRefs: [], estado: 'abierto', creado: Date.now(),
   };
 }
 
@@ -805,6 +838,99 @@ function viewCapturaDetalle(v, r) {
   bindCapRows(cic);
 }
 
+// ===== Análisis por lotes (solo vista de Inventarios; no cambia el plan ni su Excel) =====
+function exLotesDe(skus) {
+  if (!S.ex?.lotes) return null;
+  const set = new Set(skus || []), campo = S.aj.campoExistencia || 'almacen', out = {};
+  for (const l in S.ex.lotes) for (const m of S.ex.lotes[l]) {
+    if (!set.has(m.sku)) continue;
+    const o = out[m.sku] = out[m.sku] || {};
+    o[l] = (o[l] || 0) + num(campo === 'ok' ? m.ok : m.almacen);
+  }
+  return out;
+}
+// Compara por lote: primero WMS vs existencias y luego WMS vs físico. Cada lote debe cuadrar exacto.
+// Índices por SKU → lote con los archivos de este equipo (WMS sin restos; merma según la regla).
+function lotesVivos() {
+  if (S._lv && S._lvInv === S.inv && S._lvEx === S.ex && S._lvCampo === S.aj.campoExistencia) return S._lv;
+  const wms = new Map(), ex = new Map(), campo = S.aj.campoExistencia || 'almacen';
+  const add = (map, sku, l, v) => { let o = map.get(sku); if (!o) map.set(sku, o = {}); o[l] = (o[l] || 0) + v; };
+  if (S.inv?.rows && S.rules) for (const r of S.inv.rows) {
+    if (!r.sku || S.rules.isRestos(r.ubicacion) || (!cuentaMerma() && S.rules.isMerma(r.ubicacion))) continue;
+    add(wms, r.sku, r.lote || '', num(r.cantidad));
+  }
+  if (S.ex?.lotes) for (const l in S.ex.lotes) for (const m of S.ex.lotes[l]) if (m.sku) add(ex, m.sku, l, num(campo === 'ok' ? m.ok : m.almacen));
+  S._lv = { wms, ex, hayW: !!S.inv, hayE: !!S.ex }; S._lvInv = S.inv; S._lvEx = S.ex; S._lvCampo = S.aj.campoExistencia;
+  return S._lv;
+}
+
+// Antes del conteo: WMS vs existencias por lote. Con el cíclico terminado se suma el físico.
+function analisisLotes(c) {
+  const cic = c.ciclicoId ? Store.get('ciclicos', c.ciclicoId) : null;
+  const conFis = !!(cic && cic.estado === 'terminado');
+  const m = new Map();
+  const g = (l) => { const k = l || '(sin lote)'; let o = m.get(k); if (!o) m.set(k, o = { lote: k, wms: 0, ex: 0, fis: 0, enW: false, enE: false, enF: false }); return o; };
+  let hayEx, rows = [];
+  if (cic) {
+    rows = cic.rows.filter(r => r.sku === c.sku);
+    rows.forEach(r => { const o = g(r.lote); o.wms += num(r.cantidad); o.enW = true; });
+    const ex = (cic.exLotes || exLotesDe([c.sku]) || {})[c.sku] || {};
+    hayEx = !!(cic.exLotes || S.ex);
+    for (const l in ex) { if (!ex[l]) continue; const o = g(l); o.ex += ex[l]; o.enE = true; }
+  } else {
+    const lv = lotesVivos();
+    if (!lv.hayW && !lv.hayE) return null;
+    const w = lv.wms.get(c.sku) || {}, e = lv.ex.get(c.sku) || {};
+    for (const l in w) { if (!w[l]) continue; const o = g(l); o.wms += w[l]; o.enW = true; }
+    for (const l in e) { if (!e[l]) continue; const o = g(l); o.ex += e[l]; o.enE = true; }
+    hayEx = lv.hayE;
+    if (!lv.hayW) return null;
+  }
+  if (conFis) {
+    const caps = capturasDe(cic.id);
+    rows.forEach(r => { const cp = caps.find(x => x.i === r.i && !x.extra); if (cp && cp.fisico != null) { const o = g(r.lote); o.fis += num(cp.fisico); o.enF = true; } });
+    caps.filter(x => x.extra && x.extra.sku === c.sku).forEach(x => { const o = g(x.extra.lote); o.fis += num(x.fisico); o.enF = true; });
+  }
+  if (!m.size) return null;
+  const lotes = [...m.values()].sort((a, b) => String(a.lote).localeCompare(String(b.lote)));
+  const eq = (a, b) => Math.abs(a - b) < 0.005;
+  lotes.forEach(o => {
+    o.okWE = !hayEx || eq(o.wms, o.ex); o.okWF = !conFis || eq(o.wms, o.fis);
+    o.estado = o.okWE && o.okWF ? 'Correcto'
+      : !o.enW && o.enF ? 'Solo en piso'
+      : !o.enW && o.enE ? 'Solo en existencias'
+      : o.enW && hayEx && !o.enE ? 'Solo en WMS'
+      : !o.okWE ? (o.okWF ? 'WMS ≠ existencias' : 'WMS ≠ existencias y físico') : 'WMS ≠ físico';
+  });
+  lotes.sort((x, y) => (x.estado === 'Correcto') - (y.estado === 'Correcto'));  // los que están mal, primero
+  const t = lotes.reduce((s, o) => ({ wms: s.wms + o.wms, ex: s.ex + o.ex, fis: s.fis + o.fis }), { wms: 0, ex: 0, fis: 0 });
+  const malos = lotes.filter(o => o.estado !== 'Correcto');
+  const totalesOk = (!hayEx || eq(t.wms, t.ex)) && (!conFis || eq(t.wms, t.fis));
+  return { lotes, t, hayEx, conFis, malos: malos.length, posibleAjuste: malos.length > 0 && totalesOk, cic };
+}
+function celdaLotes(c) {
+  const a = analisisLotes(c);
+  if (!a) return '<span class="muted">—</span>';
+  if (!a.malos) return `<span class="lote-ok">${IC('check')} CORRECTO</span> <button class="btn xs" data-a="revLotes">Revisar</button>`;
+  return `<span class="lote-bad">Diferencia en ${a.malos} lote${a.malos > 1 ? 's' : ''}${a.posibleAjuste ? ' <i>(posible ajuste)</i>' : ''}</span> <button class="btn xs" data-a="revLotes">Revisar</button>`;
+}
+function verLotes(c) {
+  const a = analisisLotes(c); if (!a) return;
+  const f = (v) => fmt(v, 2), d = (v) => Math.abs(v) < 0.005 ? '0' : (v > 0 ? '+' : '') + fmt(v, 2);
+  const body = `<p style="margin:0"><b>${h(c.sku)}</b> · ${h(c.producto || '')}<br><span class="hint">${fechaLarga(c.fecha)} · ${a.cic ? `cíclico "${h(a.cic.titulo)}"` : 'sin cíclico todavía'} · ${h(nomCampo())}</span></p>
+    ${a.conFis ? '' : '<p class="hint" style="margin:0">Aún sin conteo físico: se compara WMS contra existencias. El físico se suma al terminar el cíclico.</p>'}
+    ${a.malos ? `<div class="msg ${a.posibleAjuste ? 'info' : 'warn'}">${a.malos} lote(s) con diferencia.${a.posibleAjuste ? ' Los totales sí cuadran: <b>posible ajuste</b> (por ejemplo, movimiento de merma entre lotes).' : ''}</div>` : '<div class="msg info">Todos los lotes cuadran exacto.</div>'}
+    ${a.hayEx ? '' : '<p class="hint">Sin archivo de existencias en este equipo (o al crear el cíclico): solo se compara WMS contra físico.</p>'}
+    <div class="tbl-wrap"><table class="t lotes"><thead><tr><th>Lote</th><th>WMS</th><th>Existencias</th><th>Físico</th><th>WMS − Exist.</th><th>Físico − WMS</th><th>Estado</th></tr></thead><tbody>
+    ${a.lotes.map(o => `<tr class="${o.estado === 'Correcto' ? '' : 'bad'}"><td>${h(o.lote)}</td><td class="num">${f(o.wms)}</td><td class="num">${a.hayEx ? f(o.ex) : '—'}</td><td class="num">${a.conFis ? f(o.fis) : '—'}</td>
+      <td class="num ${o.okWE ? '' : 'neg'}">${a.hayEx ? d(o.wms - o.ex) : '—'}</td><td class="num ${o.okWF ? '' : 'neg'}">${a.conFis ? d(o.fis - o.wms) : '—'}</td><td>${o.estado === 'Correcto' ? `<span class="lote-ok">${IC('check')} Correcto</span>` : `<b class="lote-bad">${h(o.estado)}</b>`}</td></tr>`).join('')}
+    <tr class="tot"><td>Total</td><td class="num">${f(a.t.wms)}</td><td class="num">${a.hayEx ? f(a.t.ex) : '—'}</td><td class="num">${a.conFis ? f(a.t.fis) : '—'}</td><td class="num">${a.hayEx ? d(a.t.wms - a.t.ex) : '—'}</td><td class="num">${a.conFis ? d(a.t.fis - a.t.wms) : '—'}</td><td></td></tr>
+    </tbody></table></div>`;
+  dialog('Comparativa por lote', body, [{ label: 'Cerrar', cls: 'pri' }]);
+  $('#dlg').classList.add('wide');
+  $('#dlg').addEventListener('close', () => $('#dlg').classList.remove('wide'), { once: true });
+}
+
 function leyendaMerma(cic) {
   if (!cuentaMerma()) return '';
   const m = (cic.merma && (cic.merma.wms !== null || cic.merma.ex !== null)) ? cic.merma : resumenMerma(cic.skus);
@@ -849,7 +975,7 @@ function capRowHtml(cic, row, cap) {
   </div>`;
 }
 function extraHtml(x) {
-  return `<div class="cap-row done" data-x="${h(x.id)}"><div class="row"><div class="ub grow">${h(x.extra.ubicacion || 'Sin ubicación')}</div><button class="btn ghost" data-a="delx" aria-label="Eliminar">${IC('trash')}</button></div>
+  return `<div class="cap-row done" data-x="${h(x.id)}">${x.extra.id_qr ? `<div class="qr"><span class="lbl">ID QR</span><b>${h(x.extra.id_qr)}</b></div>` : ''}<div class="row"><div class="ub grow">${h(x.extra.ubicacion || 'Sin ubicación')}</div><button class="btn ghost" data-a="delx" aria-label="Eliminar">${IC('trash')}</button></div>
     <div class="desc">${h(x.extra.descripcion || '')}</div><div class="sku">${h(x.extra.sku)} · Lote <b>${h(x.extra.lote || '—')}</b> · Físico <b>${fmt(x.fisico, 2)}</b>${x.obs ? ' · ' + h(x.obs) : ''}</div></div>`;
 }
 
@@ -921,24 +1047,61 @@ function patchCapturas(ids) {
   if (needFull && !document.activeElement?.matches('input,textarea')) render();
 }
 
-async function agregarExtra(cic) {
-  const opts = new Map(cic.rows.map(r => [r.sku, r.descripcion]));
-  (planDe(cic.mes)?.catalogo || []).forEach(c => { if (!opts.has(c.sku)) opts.set(c.sku, c.producto); });
-  if (S.inv) skuOptions().forEach(o => { if (!opts.has(o.sku)) opts.set(o.sku, o.desc); });
-  const body = `<p class="hint" style="margin:0">Producto que encontraste físicamente y no aparece en la lista.</p>
-    <label class="field">Ubicación<input type="text" id="xU" autocapitalize="characters" placeholder="P01SE…"></label>
-    <label class="field">SKU<input type="text" id="xS" list="dlX" placeholder="Clave del producto"></label>
-    <datalist id="dlX">${[...opts].map(([s, d]) => `<option value="${h(s)}">${h(d)}</option>`).join('')}</datalist>
+// Busca un QR en el inventario WMS de este equipo o en cualquier cíclico guardado.
+function buscarQR(qr) {
+  if (!qr) return null;
+  if (S.inv?.rows) { const r = S.inv.rows.find(x => String(x.id_qr || '').trim() === qr); if (r) return { sku: r.sku, descripcion: r.descripcion, lote: r.lote, ubicacion: r.ubicacion }; }
+  for (const c of Store.all('ciclicos')) { const r = c.rows.find(x => x.id_qr === qr); if (r) return r; }
+  return null;
+}
+
+async function agregarExtra(cic, qrInicial = '') {
+  // Productos posibles: primero los del cíclico, luego el resto del catálogo.
+  const propios = new Map(cic.rows.map(r => [r.sku, r.descripcion]));
+  (cic.skus || []).forEach(s0 => { if (!propios.has(s0)) propios.set(s0, (planDe(cic.mes)?.catalogo || []).find(c => c.sku === s0)?.producto || ''); });
+  const otros = new Map();
+  (planDe(cic.mes)?.catalogo || []).forEach(c => { if (!propios.has(c.sku)) otros.set(c.sku, c.producto); });
+  if (S.inv) skuOptions().forEach(o => { if (!propios.has(o.sku) && !otros.has(o.sku)) otros.set(o.sku, o.desc); });
+  const todos = new Map([...propios, ...otros]);
+  const fijo = cic.tipo === 'producto' && propios.size === 1 ? [...propios.keys()][0] : null;
+  const prodHtml = fijo
+    ? `<div class="field">Producto<div class="fixed-prod"><b>${h(fijo)}</b> · ${h(propios.get(fijo) || '')}</div></div>`
+    : `<label class="field">Producto<select id="xS"><option value="">Elige el producto…</option>
+        <optgroup label="En este cíclico">${[...propios].map(([k, d]) => `<option value="${h(k)}">${h(k)} · ${h(d)}</option>`).join('')}</optgroup>
+        ${otros.size ? `<optgroup label="Otros productos">${[...otros].sort((a, b) => a[0].localeCompare(b[0])).map(([k, d]) => `<option value="${h(k)}">${h(k)} · ${h(d)}</option>`).join('')}</optgroup>` : ''}
+      </select></label>`;
+  const body = `<p class="hint" style="margin:0">Tarima que encontraste físicamente y no aparece en la lista.</p>
+    <label class="field">ID QR<div class="row" style="gap:6px;flex-wrap:nowrap"><input type="text" id="xQR" class="grow" value="${h(qrInicial)}" placeholder="Escanea o escribe el QR" style="min-width:0"><button class="btn" id="xScan" type="button" title="Escanear QR">${IC('scan')}</button></div></label>
+    <div class="hint" id="xInfo" style="margin:0"></div>
+    ${prodHtml}
+    <label class="field">Posición<input type="text" id="xU" autocapitalize="characters" placeholder="P01SE…"></label>
     <label class="field">Lote<input type="text" id="xL" autocapitalize="characters"></label>
     <label class="field">Cantidad física<input type="number" inputmode="decimal" id="xQ"></label>
     <label class="field">Observación<input type="text" id="xO"></label>`;
-  await dialog('Agregar producto encontrado', body, [{ label: 'Cancelar' }, {
+  const p = dialog('Agregar producto encontrado', body, [{ label: 'Cancelar' }, {
     label: 'Guardar', cls: 'pri', onClick: async (d) => {
-      const sku = $('#xS', d).value.trim(), q = numOrNull($('#xQ', d).value);
-      if (!sku || q === null) { toast('Escribe al menos SKU y cantidad.'); return false; }
-      await Store.put('capturas', { id: `${cic.id}__x${uid()}`, cid: cic.id, i: null, fisico: q, obs: $('#xO', d).value.trim(), extra: { sku, descripcion: opts.get(sku) || '', lote: $('#xL', d).value.trim().toUpperCase(), ubicacion: $('#xU', d).value.trim().toUpperCase() }, por: Store.status().user?.name || '', fecha: today() });
+      const sku = fijo || $('#xS', d).value, q = numOrNull($('#xQ', d).value);
+      if (!sku || q === null) { toast(fijo ? 'Escribe la cantidad.' : 'Elige el producto y escribe la cantidad.'); return false; }
+      await Store.put('capturas', { id: `${cic.id}__x${uid()}`, cid: cic.id, i: null, fisico: q, obs: $('#xO', d).value.trim(), extra: { id_qr: $('#xQR', d).value.trim(), sku, descripcion: todos.get(sku) || '', lote: $('#xL', d).value.trim().toUpperCase(), ubicacion: $('#xU', d).value.trim().toUpperCase() }, por: Store.status().user?.name || '', fecha: today() });
     },
   }]);
+  const d = $('#dlg');
+  const aplicarQR = () => {
+    const qr = $('#xQR', d).value.trim(); const info = $('#xInfo', d);
+    if (!qr) { info.textContent = ''; return; }
+    if (cic.rows.some(r => r.id_qr === qr)) { info.innerHTML = '<span style="color:var(--amber)">Ese QR ya está en este cíclico; captúralo en su tarjeta.</span>'; return; }
+    const r = buscarQR(qr);
+    if (!r) { info.textContent = 'QR nuevo: no está en el inventario.'; return; }
+    info.innerHTML = `Encontrado en el sistema: <b>${h(r.sku)}</b> · ${h(r.descripcion || '')}`;
+    if (!fijo && todos.has(r.sku)) $('#xS', d).value = r.sku;
+    if (fijo && r.sku !== fijo) info.innerHTML += ' <span style="color:var(--amber)">(es otro producto)</span>';
+    if (!$('#xU', d).value && r.ubicacion) $('#xU', d).value = r.ubicacion;
+    if (!$('#xL', d).value && r.lote) $('#xL', d).value = r.lote;
+  };
+  $('#xQR', d).onchange = aplicarQR;
+  $('#xScan', d).onclick = async () => { const v = await leerCodigo('Apunta al QR de la tarima.'); if (v) { $('#xQR', d).value = v; aplicarQR(); $('#xQ', d).focus(); } };
+  if (qrInicial) aplicarQR();
+  await p;
 }
 
 async function terminar(cic) {
@@ -984,34 +1147,42 @@ async function eliminarCiclico(cic) {
 }
 
 // ---- escaneo de QR / código de barras (Chrome en Android) ----
+// Abre la cámara en una ventana propia y regresa el texto del QR / código (o null).
+function leerCodigo(texto = 'Apunta al QR de la tarima o a la etiqueta de la ubicación.') {
+  return new Promise(async (resolve) => {
+    if (!('BarcodeDetector' in window)) { toast('Este navegador no puede escanear con la cámara (usa Chrome en Android). Escribe el código a mano.', 4500); return resolve(null); }
+    let stream;
+    try { stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } }); }
+    catch (e) { toast('No se pudo abrir la cámara: ' + e.message); return resolve(null); }
+    const det = new BarcodeDetector();
+    const d = document.createElement('dialog');
+    d.innerHTML = `<div class="dh">Escanear</div><div class="db"><video class="scan" autoplay playsinline muted></video><p class="hint">${h(texto)}</p></div><div class="df"><button class="btn">Cerrar</button></div>`;
+    document.body.appendChild(d);
+    let alive = true, val = null;
+    const fin = () => { if (!alive) return; alive = false; stream.getTracks().forEach(t => t.stop()); if (d.open) d.close(); d.remove(); resolve(val); };
+    $('button', d).onclick = fin; d.onclose = fin;
+    const video = $('video', d); video.srcObject = stream;
+    d.showModal();
+    const loop = async () => {
+      if (!alive) return;
+      try { const codes = await det.detect(video); if (codes.length) { val = codes[0].rawValue.trim(); return fin(); } } catch (e) { /* sigue */ }
+      requestAnimationFrame(loop);
+    };
+    video.onloadedmetadata = loop;
+  });
+}
+
 async function escanear(cic) {
-  if (!('BarcodeDetector' in window)) return toast('Tu navegador no permite escanear. Usa Chrome en Android, o escribe el código en el buscador.', 4500);
-  let stream;
-  try { stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } }); }
-  catch (e) { return toast('No se pudo abrir la cámara: ' + e.message); }
-  const det = new BarcodeDetector();
-  let alive = true;
-  const p = dialog('Escanear', `<video class="scan" autoplay playsinline muted></video><p class="hint">Apunta al QR de la tarima o a la etiqueta de la ubicación.</p>`, [{ label: 'Cerrar' }]);
-  const video = $('#dlg video'); video.srcObject = stream;
-  const loop = async () => {
-    if (!alive) return;
-    try {
-      const codes = await det.detect(video);
-      if (codes.length) {
-        const val = codes[0].rawValue.trim();
-        const row = cic.rows.find(r => r.id_qr === val) || cic.rows.find(r => r.ubicacion === val.toUpperCase());
-        alive = false; $('#dlg').close();
-        if (row) {
-          S.cap.filtro = row.id_qr === val ? val : row.ubicacion; render();
-          setTimeout(() => { const el = $(`#capRows .cap-row[data-i="${row.i}"] .fis`); el?.focus(); el?.scrollIntoView({ block: 'center' }); }, 50);
-        } else { S.cap.filtro = val; render(); toast('Código no está en este cíclico: ' + val); }
-        return;
-      }
-    } catch (e) { /* sigue intentando */ }
-    requestAnimationFrame(loop);
-  };
-  video.onloadedmetadata = loop;
-  await p; alive = false; stream.getTracks().forEach(t => t.stop());
+  const val = await leerCodigo();
+  if (!val) return;
+  const row = cic.rows.find(r => r.id_qr === val) || cic.rows.find(r => r.ubicacion === val.toUpperCase());
+  if (row) {
+    S.cap.filtro = row.id_qr === val ? val : row.ubicacion; render();
+    setTimeout(() => { const el = $(`#capRows .cap-row[data-i="${row.i}"]`); el?.scrollIntoView({ block: 'center' }); }, 50);
+  } else {
+    S.cap.filtro = ''; render();
+    if (await confirmar('Código no está en este cíclico', `<p>El QR <b>${h(val)}</b> no está en la lista.</p><p>¿Lo agregas como producto encontrado?</p>`, 'Agregar producto')) agregarExtra(cic, val);
+  }
 }
 
 // =====================================================================
@@ -1021,7 +1192,7 @@ function datosCiclico(cic) {
   const caps = capturasDe(cic.id);
   const byI = new Map(caps.filter(c => !c.extra).map(c => [c.i, c]));
   const det = cic.rows.map(r => ({ ...r, fisico: byI.get(r.i)?.fisico ?? null, obs: byI.get(r.i)?.obs || '' }));
-  caps.filter(c => c.extra).forEach(c => det.push({ id_qr: '', sku: c.extra.sku, descripcion: c.extra.descripcion, cantidad: null, lote: c.extra.lote, ubicacion: c.extra.ubicacion, fisico: c.fisico, obs: ('Encontrado, no estaba en sistema. ' + (c.obs || '')).trim(), extra: true }));
+  caps.filter(c => c.extra).forEach(c => det.push({ id_qr: c.extra.id_qr || '', sku: c.extra.sku, descripcion: c.extra.descripcion, cantidad: null, lote: c.extra.lote, ubicacion: c.extra.ubicacion, fisico: c.fisico, obs: ('Encontrado, no estaba en sistema. ' + (c.obs || '')).trim(), extra: true }));
   return det;
 }
 
