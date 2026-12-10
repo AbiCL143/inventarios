@@ -124,6 +124,14 @@ function conAuto(c) {
   const a = vacio(c.fisico) ? autoDe(c.sku) : { wms: null, alm: null };
   return { ...c, wms: vacio(c.wms) ? a.wms : c.wms, alm: vacio(c.alm) ? a.alm : c.alm, _autoW: vacio(c.wms) && a.wms !== null, _autoA: vacio(c.alm) && a.alm !== null };
 }
+// Si el conteo se hace después de su fecha programada, se anota en observaciones.
+function notaRealizado(c, fechaReal) {
+  const f = fechaReal || today();
+  if (!c.fecha || f <= c.fecha) return c.obs || '';
+  const nota = `Realizado el día ${f.slice(8, 10)}/${f.slice(5, 7)}/${f.slice(0, 4)}`;
+  const obs = (c.obs || '').replace(/\s*\|?\s*Realizado el día \d{2}\/\d{2}\/\d{4}/g, '').trim();
+  return obs ? `${obs} | ${nota}` : nota;
+}
 const nomCampo = () => (S.aj.campoExistencia === 'ok' ? 'Exist. OK' : 'Exist. almacén');
 // Con "Existencia en almacén" la merma sí se cuenta; con "Existencia OK" no.
 const cuentaMerma = () => (S.aj.campoExistencia || 'almacen') !== 'ok';
@@ -376,6 +384,7 @@ function bindPlanTable(v) {
         if (vacio(nc.wms) && a.wms !== null) nc.wms = a.wms;   // foto del WMS al momento del conteo
         if (vacio(nc.alm) && a.alm !== null) nc.alm = a.alm;
         if (!nc.fechaReal) nc.fechaReal = today();
+        nc.obs = notaRealizado(nc, nc.fechaReal);
       }
     }
     await mutePut('conteos', nc);
@@ -570,7 +579,7 @@ function importarPlan(mesSel) {
     const previo = planDe(mes), previos = conteosDe(mes);
     const ok = await confirmar('Subir plan mensual', `<p>Archivo <b>${h(f.name)}</b>, hoja "${h(res.hoja)}".</p>
       <p><b>${filas.length}</b> conteos de <b>${skus.size}</b> SKU para <b>${nombreMes(mes)}</b>${hechos ? `, ${hechos} ya con conteo físico` : ''}.</p>
-      ${previo ? `<div class="msg warn">Ya hay un plan de ${nombreMes(mes)} con ${previos.length} conteos. Se reemplaza por el del archivo.</div>` : ''}
+      ${previo ? `<div class="msg info">Ya hay un plan de ${nombreMes(mes)} con ${previos.length} conteos. Se actualiza con el archivo, pero <b>lo de días pasados que ya tiene físico no se toca</b>, y se conservan cíclicos, capturas y marcas de movimiento.</div>` : ''}
       ${Object.keys(porMes).length > 1 ? `<p class="hint">Se ignoran ${res.rows.length - filas.length} renglones de otros meses.</p>` : ''}`, 'Usar este plan');
     if (!ok) return;
     const cat = new Map(S.catalogo.map(c => [c.sku, c]));
@@ -591,11 +600,49 @@ function importarPlan(mesSel) {
       const rs = conteos.filter(c => c.sku === sku), c0 = cat.get(sku);
       return { sku, producto: rs[0].producto, base: rs[0].base ?? c0?.base ?? 0, clase: rs[0].clase, rank: c0?.rank ?? null, part: c0?.part ?? null, acum: c0?.acum ?? null, conteosMes: rs.length };
     });
-    if (previos.length) await Store.delMany('conteos', previos.map(c => c.id));
-    await Store.put('planes', { id: mes, mes, desde: todos[0], dias: todos, creado: Date.now(), catalogo, ignorados: previo?.ignorados || [], importado: f.name });
-    await Store.putMany('conteos', conteos);
+    // Mezcla con lo que ya hay en la app:
+    // · días pasados con físico en la app: no se tocan (aunque el archivo traiga otra cosa)
+    // · hoy y lo pendiente: se toma el archivo, sin borrar un físico capturado en la app
+    // · se conservan cíclico ligado, marcas de movimiento y observaciones de la app
+    const hoy = today();
+    const tieneFis = (c) => !vacio(c.fisico);
+    const llave = (c, n) => `${c.fecha}|${c.sku}|${n}`;
+    const idxPrev = new Map(), nPrev = {};
+    previos.forEach(c => { const k = `${c.fecha}|${c.sku}`; nPrev[k] = (nPrev[k] || 0) + 1; idxPrev.set(llave(c, nPrev[k]), c); });
+    const nNew = {}, usados = new Set(), finales = [];
+    let conservados = 0;
+    for (const n0 of conteos) {
+      const k = `${n0.fecha}|${n0.sku}`; nNew[k] = (nNew[k] || 0) + 1;
+      const p0 = idxPrev.get(llave(n0, nNew[k]));
+      if (!p0) { finales.push(n0); continue; }
+      usados.add(p0.id);
+      if (p0.fecha < hoy && tieneFis(p0)) { finales.push(p0); conservados++; continue; }
+      const m = { ...n0, id: p0.id, ciclicoId: p0.ciclicoId || null };
+      if (p0.noRealizable && !tieneFis(n0)) { m.noRealizable = p0.noRealizable; m.movArchivo = p0.movArchivo; }
+      if (p0.movQuitado) m.movQuitado = true;
+      if (!tieneFis(n0) && tieneFis(p0)) { m.fisico = p0.fisico; m.wms = p0.wms; m.alm = p0.alm; m.fechaReal = p0.fechaReal; }
+      if (!m.obs && p0.obs) m.obs = p0.obs;
+      if (!m.causa && p0.causa) m.causa = p0.causa;
+      if (!m.responsable && p0.responsable) m.responsable = p0.responsable;
+      if (p0.adelantado) m.adelantado = p0.adelantado;
+      finales.push(m);
+    }
+    // Lo que estaba en la app y no viene en el archivo: se queda si ya se contó, tiene cíclico o fue agregado a mano.
+    const quedan = previos.filter(c => !usados.has(c.id) && (tieneFis(c) || c.ciclicoId || c.origen === 'agregado' || c.adelantado));
+    const borrar = previos.filter(c => !usados.has(c.id) && !quedan.includes(c));
+    // ids únicos para los nuevos
+    const ocup = new Set([...finales.filter(c => usados.has(c.id)).map(c => c.id), ...quedan.map(c => c.id)]);
+    finales.forEach(c => {
+      if (!usados.has(c.id) && ocup.has(c.id)) { let n = 1; while (ocup.has(`${mes}_${c.sku}_${n}`)) n++; c.id = `${mes}_${c.sku}_${n}`; }
+      ocup.add(c.id);
+    });
+    if (borrar.length) await Store.delMany('conteos', borrar.map(c => c.id));
+    const skusFin = new Set([...finales, ...quedan].map(c => c.sku));
+    const catFin = [...catalogo, ...(previo?.catalogo || []).filter(c => skusFin.has(c.sku) && !catalogo.some(x => x.sku === c.sku))];
+    await Store.put('planes', { id: mes, mes, desde: todos[0], dias: todos, creado: previo?.creado || Date.now(), actualizado: Date.now(), catalogo: catFin, ignorados: previo?.ignorados || [], importado: f.name });
+    await Store.putMany('conteos', finales);
     S.mes = mes; S.dia = null;
-    toast(`Plan de ${nombreMes(mes)} cargado: ${conteos.length} conteos.`, 4000);
+    toast(`Plan de ${nombreMes(mes)} cargado: ${finales.length} conteos.${conservados ? ` ${conservados} de días pasados ya contados se dejaron como estaban.` : ''}`, 5000);
     render();
   };
   inp.click();
@@ -885,8 +932,12 @@ function progreso(cic) {
 
 function viewCapturaLista(v) {
   const all = Store.all('ciclicos').sort((a, b) => b.fecha.localeCompare(a.fecha) || b.creado - a.creado);
-  const abiertos = all.filter(c => c.estado !== 'terminado');
-  const term = all.filter(c => c.estado === 'terminado').slice(0, 40);
+  const hoy = today(), soloHoy = (S.cap.vista || 'hoy') === 'hoy';
+  const abiertosTodos = all.filter(c => c.estado !== 'terminado');
+  const otrosPend = abiertosTodos.filter(c => c.fecha !== hoy);
+  const abiertos = soloHoy ? abiertosTodos.filter(c => c.fecha === hoy) : abiertosTodos;
+  const termHoy = (c) => c.fecha === hoy || (c.terminado && new Date(c.terminado).toDateString() === new Date().toDateString());
+  const term = all.filter(c => c.estado === 'terminado' && (!soloHoy || termHoy(c))).slice(0, 40);
   const card = (c) => {
     const p = progreso(c);
     return `<div class="cic" data-id="${c.id}"><div class="row" style="align-items:center"><div class="t1 grow">${h(c.titulo)}</div><span class="badge ${c.tipo === 'posicion' ? 'b-B' : 'b-A'}">${c.tipo === 'posicion' ? 'Posición' : 'Producto'}</span></div>
@@ -896,12 +947,16 @@ function viewCapturaLista(v) {
   };
   v.innerHTML = `
     <div class="row" style="margin-bottom:10px;align-items:center"><h2 class="grow" style="margin:0;font-size:18px">Cíclicos por capturar</h2>
+    <div class="seg" id="capVista"><button data-v="hoy" class="${soloHoy ? 'on' : ''}">Hoy</button><button data-v="todos" class="${soloHoy ? '' : 'on'}">Todos</button></div>
     <a class="btn pri only-pc" href="#nuevo">${IC('plus')} Nuevo cíclico</a>
     ${term.length ? `<button class="btn only-pc" id="btnZip">${IC('download')} ZIP de terminados de hoy</button>` : ''}</div>
-    ${abiertos.length ? `<div class="cic-list">${abiertos.map(card).join('')}</div>` : `<div class="card empty"><div class="big">${IC('done')}</div>No hay cíclicos abiertos.<p class="hint">Créalos desde el Plan del día o en “Nuevo cíclico” (en la PC, donde está cargado el inventario).</p></div>`}
+    ${soloHoy && otrosPend.length ? `<div class="msg warn row" style="align-items:center"><span class="grow">${IC('bell')} Tienes <b>${otrosPend.length}</b> cíclico(s) pendiente(s) de otros días${(() => { const ds = [...new Set(otrosPend.map(c => c.fecha))].sort(); return ds.length <= 3 ? ' (' + ds.map(fechaCorta).join(', ') + ')' : ''; })()}.</span><button class="btn xs" id="verTodos">Ver todos</button></div>` : ''}
+    ${abiertos.length ? `<div class="cic-list">${abiertos.map(card).join('')}</div>` : `<div class="card empty"><div class="big">${IC('done')}</div>${soloHoy ? 'No hay cíclicos abiertos para hoy.' : 'No hay cíclicos abiertos.'}<p class="hint">Créalos desde el Plan del día o en “Nuevo cíclico” (en la PC, donde está cargado el inventario).</p></div>`}
     ${term.length ? `<h3 style="margin:22px 0 10px">Terminados recientes</h3><div class="cic-list">${term.map(card).join('')}</div>` : ''}`;
   $$('.cic', v).forEach(el => el.onclick = () => location.hash = '#captura/' + el.dataset.id);
-  $('#btnZip') && ($('#btnZip').onclick = () => zipTerminados(term.filter(c => c.fecha === today() || (c.terminado && new Date(c.terminado).toDateString() === new Date().toDateString()))));
+  $$('#capVista button', v).forEach(b => b.onclick = () => { S.cap.vista = b.dataset.v; render(); });
+  $('#verTodos') && ($('#verTodos').onclick = () => { S.cap.vista = 'todos'; render(); });
+  $('#btnZip') && ($('#btnZip').onclick = () => zipTerminados(term.filter(termHoy)));
 }
 
 function viewCapturaDetalle(v, r) {
@@ -1001,6 +1056,7 @@ function analisisLotes(c) {
     hayEx = !!(cic.exLotes || S.ex);
     for (const l in ex) { if (!ex[l]) continue; const o = g(l); o.ex += ex[l]; o.enE = true; }
   } else {
+    if (!vacio(c.fisico)) return null;   // ya contado sin cíclico: no se recalcula con archivos nuevos
     const lv = lotesVivos();
     if (!lv.hayW && !lv.hayE) return null;
     const w = lv.wms.get(c.sku) || {}, e = lv.ex.get(c.sku) || {};
@@ -1254,7 +1310,9 @@ async function volcarAlPlan(cic) {
     caps.filter(x => x.extra && x.extra.sku === c.sku).forEach(x => fis += num(x.fisico));
     const obs = caps.filter(x => x.obs && (x.extra ? x.extra.sku === c.sku : rows.some(r => r.i === x.i))).map(x => x.obs).join(' | ');
     const a = autoDe(c.sku);
-    upd.push({ ...c, wms, alm: a.alm !== null ? a.alm : (c.alm ?? null), fisico: fis, fechaReal: c.fechaReal || today(), obs: c.obs || obs });
+    const fr = c.fechaReal || today();
+    const base = { ...c, obs: c.obs || obs };
+    upd.push({ ...c, wms, alm: a.alm !== null ? a.alm : (c.alm ?? null), fisico: fis, fechaReal: fr, obs: notaRealizado(base, fr) });
   }
   if (upd.length) await Store.putMany('conteos', upd);
 }
