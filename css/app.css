@@ -286,3 +286,10 @@ dialog.wide{max-width:min(860px,96vw)}
 table.lotes tr.bad td{background:color-mix(in srgb, var(--red) 9%, transparent)}
 table.lotes td.neg{color:var(--red);font-weight:700}
 table.lotes tr.tot td{font-weight:700;border-top:2px solid var(--line)}
+
+/* ---- en movimiento / agregar al día ---- */
+.st-No{background:#ece6f7;color:#5b3d8f}
+:root[data-theme=oscuro] .st-No{background:#2e2645;color:#cbb8f0}
+.ad-list{display:flex;flex-direction:column;gap:6px;max-height:40vh;overflow:auto}
+.ad-it{display:flex;align-items:center;gap:8px;padding:8px 10px;border:1px solid var(--line);border-radius:9px}
+.msg.row{display:flex;gap:10px}
