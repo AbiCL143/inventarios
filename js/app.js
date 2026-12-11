@@ -45,6 +45,8 @@ function dialog(title, bodyHtml, buttons) {
 const confirmar = (title, html, okLabel = 'Sí, continuar', cls = 'pri') => dialog(title, html, [{ label: 'Cancelar', value: false }, { label: okLabel, value: true, cls }]);
 async function mutePut(col, docs) { S.mute = true; try { await Store.putMany(col, Array.isArray(docs) ? docs : [docs]); } finally { S.mute = false; } }
 const numOrNull = (v) => { if (v === '' || v === null || v === undefined) return null; const n = parseFloat(String(v).replace(',', '.')); return Number.isFinite(n) ? n : null; };
+// El conteo ya tiene cíclico solo si ese cíclico existe (pudo borrarse o no haber llegado a este equipo).
+const conCic = (c) => !!(c && c.ciclicoId && Store.get('ciclicos', c.ciclicoId));
 const statusCls = (e) => 'st-' + (e || 'Pendiente').split(' ')[0];
 
 // ------------------------------------------------------------------ arranque
@@ -502,7 +504,7 @@ function subirMovimientos(fecha, lista) {
     try { const X = await import('./excel.js'); res = await X.readMovimientosWorkbook(await X.readFileAsArrayBuffer(f)); }
     catch (e) { console.error(e); return toast('No pude leer el archivo: ' + e.message, 6000); }
     const mov = mapaMov(res.rows);
-    const pend = lista.filter(c => vacio(c.fisico) && !c.ciclicoId);
+    const pend = lista.filter(c => vacio(c.fisico) && !conCic(c));
     const marcar = pend.filter(c => mov.has(c));
     const conCic = [];
     const ok = await confirmar('Cargas y descargas', `<p>Archivo <b>${h(f.name)}</b>: ${mov.size} SKU en movimiento.</p>
@@ -596,8 +598,8 @@ async function agregarAlDia(mes, fecha) {
     if (!c) { const nq = normText(q); const m = [...opts.values()].filter(o => normText(o.sku).includes(nq) || normText(o.producto).includes(nq)); if (m.length === 1) c = m[0]; else return toast(m.length ? `${m.length} coincidencias: elige una de la lista.` : 'No encontré ese producto.'); }
     if (sel.some(x => x.sku === c.sku)) return toast('Ya está en la lista.');
     if (conteosDe(mes).some(x => x.sku === c.sku && x.fecha === fecha)) return toast('Ese producto ya está en este día.');
-    const mover = conteosDe(mes).filter(x => x.sku === c.sku && x.fecha !== fecha && vacio(x.fisico) && !x.ciclicoId && !x.noRealizable && x.fecha > fecha).sort((a, b) => a.fecha.localeCompare(b.fecha))[0]
-      || conteosDe(mes).filter(x => x.sku === c.sku && x.fecha !== fecha && vacio(x.fisico) && !x.ciclicoId && !x.noRealizable).sort((a, b) => b.fecha.localeCompare(a.fecha))[0] || null;
+    const mover = conteosDe(mes).filter(x => x.sku === c.sku && x.fecha !== fecha && vacio(x.fisico) && !conCic(x) && !x.noRealizable && x.fecha > fecha).sort((a, b) => a.fecha.localeCompare(b.fecha))[0]
+      || conteosDe(mes).filter(x => x.sku === c.sku && x.fecha !== fecha && vacio(x.fisico) && !conCic(x) && !x.noRealizable).sort((a, b) => b.fecha.localeCompare(a.fecha))[0] || null;
     sel.push({ sku: c.sku, producto: c.producto, clase: c.clase, base: c.base, mover });
     $('#adBus', d).value = ''; pinta(d); $('#adBus', d).focus();
   };
@@ -788,7 +790,7 @@ async function regenerarPendientes(mes) {
   const t = today();
   const conteos = conteosDe(mes);
   const hecho = (c) => c.fisico !== null && c.fisico !== undefined && c.fisico !== '';
-  const borrar = conteos.filter(c => !hecho(c) && c.fecha >= t && !c.ciclicoId);
+  const borrar = conteos.filter(c => !hecho(c) && c.fecha >= t && !conCic(c));
   const ok = await confirmar('Re-generar pendientes',
     `<p>Se reacomodan solo los conteos <b>pendientes de hoy en adelante</b> (${borrar.length}), con el catálogo y la clasificación actuales.</p>
      <p>No se toca nada de lo ya contado, ni los días pasados, ni los conteos que ya tienen un cíclico abierto.</p>`, 'Re-generar');
@@ -1019,7 +1021,7 @@ async function guardarCiclicosConPlan(cics, refsForzadas = null) {
   for (const cic of cics) {
     let refs = refsForzadas ? refsForzadas(cic) : null;
     if (!refs) {
-      refs = Store.all('conteos').filter(c => c.mes === cic.mes && c.fecha === cic.fecha && cic.skus.includes(c.sku) && (c.fisico === null || c.fisico === undefined || c.fisico === '') && !c.ciclicoId);
+      refs = Store.all('conteos').filter(c => c.mes === cic.mes && c.fecha === cic.fecha && cic.skus.includes(c.sku) && (c.fisico === null || c.fisico === undefined || c.fisico === '') && !conCic(c));
     }
     cic.planRefs = refs.map(c => c.id);
     refs.forEach(c => updConteos.push({ ...c, ciclicoId: cic.id }));
@@ -1030,8 +1032,13 @@ async function guardarCiclicosConPlan(cics, refsForzadas = null) {
 
 async function crearCiclicosDelDia(lista) {
   if (!S.inv) return toast('Carga el inventario WMS en Archivos para crear los cíclicos.');
-  const pend = lista.filter(c => !c.ciclicoId && !c.noRealizable && (c.fisico === null || c.fisico === undefined || c.fisico === ''));
-  if (!pend.length) return toast('Todos los conteos de este día ya tienen cíclico o ya están contados.');
+  const sinFis = lista.filter(c => vacio(c.fisico));
+  const pend = sinFis.filter(c => !conCic(c) && !c.noRealizable);
+  if (!pend.length) {
+    const conC = sinFis.filter(conCic).length, mov = sinFis.filter(c => !conCic(c) && c.noRealizable).length;
+    if (!lista.length) return toast('Este día no tiene conteos en el plan.');
+    return toast([lista.length - sinFis.length ? `${lista.length - sinFis.length} ya contado(s)` : '', conC ? `${conC} ya con cíclico (búscalos en Captura → Todos)` : '', mov ? `${mov} marcado(s) en movimiento: usa “Quitar marcas” si sí se pueden contar` : ''].filter(Boolean).join(' · ') || 'No hay conteos pendientes en este día.', 6000);
+  }
   const cics = [], refs = new Map(), sinInv = [];
   for (const c of pend) {
     const rows = filtrarInventario(S.inv.rows, { tipo: 'producto', skus: [c.sku] }, S.rules, cuentaMerma());

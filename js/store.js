@@ -241,6 +241,34 @@ async function migrar(user) {
 }
 
 let pushing = false;
+// Envía un lote; si Firestore lo rechaza, reintenta documento por documento para
+// que un registro con problema no impida subir los demás.
+function enviarLote(col, chunk, reintentar) {
+  const { fs, db } = cloud;
+  const b = fs.writeBatch(db);
+  try {
+    chunk.forEach(d => {
+      inflight.set(col + '/' + d.id, d._upd);
+      const { _dirty, ...clean } = d;
+      b.set(fs.doc(db, ...ruta(col), d.id), { ...clean, _srv: fs.serverTimestamp() });
+    });
+  } catch (e) {
+    chunk.forEach(d => inflight.delete(col + '/' + d.id));
+    if (reintentar && chunk.length > 1) { chunk.forEach(d => enviarLote(col, [d], false)); return; }
+    status.error = `${col}/${chunk[0]?.id}: ${msgError(e)}`; emitStatus(); console.error(e); return;
+  }
+  // Con la caché persistente, el lote queda encolado aunque no haya internet.
+  b.commit().then(async () => {
+    const done = chunk.filter(d => cache[col].get(d.id) && cache[col].get(d.id)._upd === d._upd)
+      .map(d => { const { _dirty, ...c } = cache[col].get(d.id); return c; });
+    await putLocalRaw(col, done);
+    emitStatus();
+  }).catch(e => {
+    chunk.forEach(d => inflight.delete(col + '/' + d.id));
+    if (reintentar && chunk.length > 1 && !/permission|insufficient/i.test(String(e && (e.code || e.message)))) { chunk.forEach(d => enviarLote(col, [d], false)); return; }
+    status.error = msgError(e); emitStatus(); console.error(e);
+  });
+}
 const inflight = new Map(); // 'col/id' -> _upd ya enviado (evita reenviar lo mismo sin internet)
 async function pushDirty() {
   if (!cloud.uid || pushing) return;
@@ -250,27 +278,17 @@ async function pushDirty() {
     for (const col of SYNCED) {
       const dirty = [];
       cache[col].forEach(d => { if (d._dirty && inflight.get(col + '/' + d.id) !== d._upd) dirty.push(d); });
-      // lotes de máx. 400 escrituras (límite de Firestore: 500)
-      const tam = col === 'archivos' ? 6 : 400;
-      for (let i = 0; i < dirty.length; i += tam) {
-        const chunk = dirty.slice(i, i + tam);
-        const b = fs.writeBatch(db);
-        chunk.forEach(d => {
-          inflight.set(col + '/' + d.id, d._upd);
-          const { _dirty, ...clean } = d;
-          b.set(fs.doc(db, ...ruta(col), d.id), { ...clean, _srv: fs.serverTimestamp() });
-        });
-        // Con la caché persistente, el lote queda encolado aunque no haya internet.
-        b.commit().then(async () => {
-          const done = chunk.filter(d => cache[col].get(d.id) && cache[col].get(d.id)._upd === d._upd)
-            .map(d => { const { _dirty, ...c } = cache[col].get(d.id); return c; });
-          await putLocalRaw(col, done);
-          emitStatus();
-        }).catch(e => {
-          chunk.forEach(d => inflight.delete(col + '/' + d.id));
-          status.error = msgError(e); emitStatus(); console.error(e);
-        });
+      // Lotes de máx. 400 escrituras y ~6 MB (límites de Firestore: 500 y 10 MB).
+      // Un documento de más de ~1 MB no se puede guardar: se avisa y no frena a los demás.
+      const lotes = []; let cur = [], peso = 0;
+      for (const d of dirty) {
+        const n = JSON.stringify(d).length;
+        if (n > 1000000) { status.error = `Un registro de ${col} es demasiado grande para la nube (${Math.round(n / 1024)} KB): ${d.titulo || d.id}`; emitStatus(); continue; }
+        if (cur.length && (cur.length >= 400 || peso + n > 6000000)) { lotes.push(cur); cur = []; peso = 0; }
+        cur.push(d); peso += n;
       }
+      if (cur.length) lotes.push(cur);
+      for (const chunk of lotes) enviarLote(col, chunk, true);
     }
   } finally { pushing = false; }
 }
