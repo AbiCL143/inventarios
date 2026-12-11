@@ -663,7 +663,7 @@ function importarPlan(mesSel) {
     const previo = planDe(mes), previos = conteosDe(mes);
     const ok = await confirmar('Subir plan mensual', `<p>Archivo <b>${h(f.name)}</b>, hoja "${h(res.hoja)}".</p>
       <p><b>${filas.length}</b> conteos de <b>${skus.size}</b> SKU para <b>${nombreMes(mes)}</b>${hechos ? `, ${hechos} ya con conteo físico` : ''}.</p>
-      ${previo ? `<div class="msg info">Ya hay un plan de ${nombreMes(mes)} con ${previos.length} conteos. Se actualiza con el archivo, pero <b>lo de días pasados que ya tiene físico no se toca</b>, y se conservan cíclicos, capturas y marcas de movimiento.</div>` : ''}
+      ${previo ? `<div class="msg info">Ya hay un plan de ${nombreMes(mes)} con ${previos.length} conteos. Se actualiza con el archivo: <b>cada día queda con los conteos del archivo</b> y solo se conservan los que agregaste a mano. Lo de días pasados que ya tiene físico no se toca, y se conservan cíclicos, capturas y marcas de movimiento de los conteos que siguen en el plan.</div>` : ''}
       ${Object.keys(porMes).length > 1 ? `<p class="hint">Se ignoran ${res.rows.length - filas.length} renglones de otros meses.</p>` : ''}`, 'Usar este plan');
     if (!ok) return;
     const cat = new Map(S.catalogo.map(c => [c.sku, c]));
@@ -711,8 +711,8 @@ function importarPlan(mesSel) {
       if (p0.adelantado) m.adelantado = p0.adelantado;
       finales.push(m);
     }
-    // Lo que estaba en la app y no viene en el archivo: se queda si ya se contó, tiene cíclico o fue agregado a mano.
-    const quedan = previos.filter(c => !usados.has(c.id) && (tieneFis(c) || c.ciclicoId || c.origen === 'agregado' || c.adelantado));
+    // Lo que estaba en la app y no viene en el archivo se quita; solo se quedan los que agregaste a mano.
+    const quedan = previos.filter(c => !usados.has(c.id) && c.origen === 'agregado');
     const borrar = previos.filter(c => !usados.has(c.id) && !quedan.includes(c));
     // ids únicos para los nuevos
     const ocup = new Set([...finales.filter(c => usados.has(c.id)).map(c => c.id), ...quedan.map(c => c.id)]);
@@ -1670,6 +1670,10 @@ function viewArchivos(v) {
       <label class="field grow">Contadores<input type="text" id="aCont" value="${h((A.contadores || []).join(', '))}"></label>
     </div>
     <div class="row" style="margin-top:14px"><button class="btn pri" id="btnSaveAj">Guardar ajustes</button></div>
+  </div>
+  <div class="card danger-zone"><h2>${IC('alert')} Empezar de cero</h2>
+    <p class="hint">Borra <b>todos</b> los planes, conteos, cíclicos y capturas, en todos los equipos y cuentas. Se conservan los ajustes, tu logo y los archivos cargados (WMS, existencias y formato). No se puede deshacer: si quieres guardar algo, exporta antes el plan a Excel.</p>
+    <div class="row"><button class="btn danger" id="btnFormatear">${IC('trash')} Formatear todo</button></div>
   </div>`;
 
   $$('input[type=file][data-k]', v).forEach(inp => inp.onchange = () => cargarArchivo(inp.dataset.k, inp.files[0]));
@@ -1679,6 +1683,7 @@ function viewArchivos(v) {
     if (!await confirmar('Formato de cíclico', '<p>Se dejará de usar tu formato y se volverá al formato base, en todos los equipos.</p>', 'Usar el formato base')) return;
     S.mach = null; await Store.quitarFile('machote'); render(); toast('Se usará el formato base.');
   });
+  $('#btnFormatear').onclick = () => formatearTodo();
   $('#btnIn') && ($('#btnIn').onclick = () => Store.signIn().catch(e => toast(e.message, 5000)));
   $('#btnOut') && ($('#btnOut').onclick = () => Store.signOut());
   $('#btnSaveAj').onclick = async () => {
@@ -1695,6 +1700,25 @@ function viewArchivos(v) {
     loadAjustes(); aplicarCampoExistencia(); recomputeCatalogo(); pintarUsuario();
     toast('Ajustes guardados.');
   };
+}
+
+// Borra planes, conteos, cíclicos y capturas (se sincroniza: queda en cero en todos los equipos).
+async function formatearTodo() {
+  const n = { planes: Store.all('planes').length, conteos: Store.all('conteos').length, ciclicos: Store.all('ciclicos').length, capturas: Store.all('capturas').length };
+  const total = n.planes + n.conteos + n.ciclicos + n.capturas;
+  if (!total) return toast('No hay nada que borrar: ya está en cero.');
+  const r = await dialog('Formatear todo', `<p>Se borrarán <b>${n.planes}</b> plan(es), <b>${n.conteos}</b> conteo(s), <b>${n.ciclicos}</b> cíclico(s) y <b>${n.capturas}</b> captura(s), en todos los equipos y cuentas.</p>
+    <p>Se conservan los ajustes, el logo y los archivos cargados. <b>No se puede deshacer.</b></p>
+    <label class="field">Para confirmar escribe <b>BORRAR</b><input type="text" id="fmtConf" autocomplete="off"></label>`,
+    [{ label: 'Cancelar', value: false }, { label: 'Borrar todo', cls: 'danger', value: true, onClick: () => { if ($('#fmtConf').value.trim().toUpperCase() !== 'BORRAR') { toast('Escribe BORRAR para confirmar.'); return false; } } }]);
+  if (!r) return;
+  for (const col of ['capturas', 'ciclicos', 'conteos', 'planes']) {
+    const ids = Store.all(col).map(d => d.id);
+    if (ids.length) await Store.delMany(col, ids);
+  }
+  S.dia = null; S.mes = monthKey(); S.planBus = ''; S.diaQ = '';
+  toast(`Listo: se borraron ${total} registros. Todo empieza de cero.`, 5000);
+  location.hash = '#plan'; render();
 }
 
 async function cargarArchivo(k, file) {
