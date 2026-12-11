@@ -1,6 +1,6 @@
 // Service worker: guarda la app en el dispositivo para que abra rápido y sin internet.
 // Cambia VERSION cada vez que publiques cambios para que se actualice.
-const VERSION = 'v22-2026-12-11';
+const VERSION = 'v24-2026-12-11';
 const CORE = [
   './css/app.css', './css/panel.css', './css/modulos.css', './js/app.js', './js/auth.js', './js/en-panel.js', './js/modulo.js',
   './js/icons.js', './js/core.js', './js/store.js', './js/excel.js', './js/firebase-config.js',
@@ -8,7 +8,8 @@ const CORE = [
 ];
 
 self.addEventListener('install', (e) => {
-  e.waitUntil(caches.open(VERSION).then(c => c.addAll(CORE)).then(() => self.skipWaiting()));
+  // cache:'reload' = pedir cada archivo al servidor, sin usar copias viejas del navegador
+  e.waitUntil(caches.open(VERSION).then(c => c.addAll(CORE.map(u => new Request(u, { cache: 'reload' })))).then(() => self.skipWaiting()));
 });
 self.addEventListener('activate', (e) => {
   e.waitUntil(caches.keys().then(keys => Promise.all(keys.filter(k => k !== VERSION).map(k => caches.delete(k)))).then(() => self.clients.claim()));
@@ -31,7 +32,7 @@ self.addEventListener('fetch', (e) => {
     e.respondWith((async () => {
       const cache = await caches.open(VERSION);
       try {
-        const r = await limpia(await fetch(req));
+        const r = await limpia(await fetch(req.url, { cache: 'no-cache', credentials: 'same-origin' }));
         if (r.ok) cache.put(url.pathname.replace(/\.html$/, ''), r.clone());
         return r;
       } catch (err) {
@@ -45,7 +46,7 @@ self.addEventListener('fetch', (e) => {
   // Archivos (js, css, librerías): copia guardada al instante y se actualiza en segundo plano.
   e.respondWith(caches.open(VERSION).then(async (cache) => {
     const hit = await cache.match(req, { ignoreSearch: true });
-    const net = fetch(req).then(async r => { r = await limpia(r); if (r.ok) cache.put(req, r.clone()); return r; }).catch(() => hit);
+    const net = fetch(req.url, { cache: 'no-cache', credentials: 'same-origin' }).then(async r => { r = await limpia(r); if (r.ok) cache.put(req, r.clone()); return r; }).catch(() => hit);
     return hit || net;
   }));
 });
