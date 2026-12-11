@@ -9,6 +9,8 @@ import {
   today, monthKey, fechaCorta, fechaLarga, nombreMes, normText, grupoRack,
 } from './core.js';
 
+// Marca segura: si icons.js es viejo, no truena.
+const marca = (h) => (window.MARCA ? window.MARCA(h) : '<b style="font-size:15px">Inventarios</b>');
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
 const isMobile = () => matchMedia('(max-width:760px)').matches;
@@ -85,7 +87,7 @@ function loadAjustes() {
   if (S.nuevo.ciego === null) S.nuevo.ciego = false;
   if (S.nuevo._mermaCampo !== d.campoExistencia) { S.nuevo.merma = (d.campoExistencia || 'almacen') !== 'ok'; S.nuevo._mermaCampo = d.campoExistencia; }
   const slot = $('#logoSlot');
-  slot.innerHTML = d.logo ? `<img class="logo" src="${d.logo}" alt="Logo">` : `<a class="brandmark" href="#plan" title="Inventarios">${MARCA(38)}</a>`;
+  slot.innerHTML = d.logo ? `<img class="logo" src="${d.logo}" alt="Logo">` : `<a class="brandmark" href="#plan" title="Inventarios">${marca(38)}</a>`;
 }
 
 // Construye los índices de lotes con la existencia elegida (almacén u OK).
@@ -1502,7 +1504,7 @@ function viewArchivos(v) {
     </tbody></table></div><div id="fileMsg"></div></div>
 
   <div class="card"><h2>Tu logo</h2><p class="hint">Aparece arriba en la app y en las hojas impresas. Se sincroniza con tu celular.</p>
-    <div class="row" style="align-items:center">${A.logo ? `<img src="${A.logo}" style="height:56px;max-width:220px;object-fit:contain;border:1px solid var(--line);border-radius:8px;padding:4px">` : `<span class="brandmark" style="border:1px solid var(--line);border-radius:10px;padding:6px 10px">${MARCA(44)}</span><span class="hint" style="margin:0">Se usa tu marca. Si subes otro logo, se muestra ese.</span>`}
+    <div class="row" style="align-items:center">${A.logo ? `<img src="${A.logo}" style="height:56px;max-width:220px;object-fit:contain;border:1px solid var(--line);border-radius:8px;padding:4px">` : `<span class="brandmark" style="border:1px solid var(--line);border-radius:10px;padding:6px 10px">${marca(44)}</span><span class="hint" style="margin:0">Se usa tu marca. Si subes otro logo, se muestra ese.</span>`}
     <input type="file" accept="image/*" id="logoIn">${A.logo ? '<button class="btn danger" id="logoDel">Quitar</button>' : ''}</div></div>
 
   <div class="card"><h2>Sincronización</h2>
