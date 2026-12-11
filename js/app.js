@@ -1257,21 +1257,23 @@ function leyendaMerma(cic) {
 function capRowHtml(cic, row, cap) {
   const has = cap && cap.fisico !== null && cap.fisico !== undefined;
   const sys = row.cantidad;
-  const ok = has && (cap.ok === true || (cap.ok === undefined && sys !== null && num(cap.fisico) === num(sys)));
-  const bad = has && !ok;
+  // Tres estados: coincide (palomita), no está (X, físico 0) y diferente (advertencia, se escribe la cantidad)
+  const est = !has ? '' : cap.estado || (cap.ok === true || (cap.ok === undefined && sys !== null && num(cap.fisico) === num(sys)) ? 'ok' : num(cap.fisico) === 0 ? 'no' : 'dif');
+  const ok = est === 'ok', no = est === 'no', dif = est === 'dif', bad = no || dif;
   const open = cap && cap._open;
-  return `<div class="cap-row ${ok ? 'done' : ''} ${bad ? 'diff' : ''}" data-i="${row.i}">
+  return `<div class="cap-row ${ok ? 'done' : ''} ${no ? 'miss' : ''} ${dif ? 'diff' : ''}" data-i="${row.i}">
     <div class="qr"><span class="lbl">ID QR</span><b>${h(row.id_qr || '—')}</b></div>
     <div class="row" style="align-items:baseline;gap:8px;margin-top:4px"><span class="lbl">POSICIÓN</span><div class="ub grow">${h(row.ubicacion || 'Sin posición')}</div><span class="sku">#${row.i + 1}</span></div>
     <div class="desc">${h(row.descripcion)}</div>
     <div class="sku">SKU <b>${h(row.sku)}</b> · Lote ${h(row.lote || '—')}</div>
     <div class="cap-act">
       <div class="qty"><span class="lbl">CANTIDAD</span><b>${sys === null ? '—' : h(fmt(sys, 2))}</b></div>
-      <button class="ck ok ${ok ? 'on' : ''}" data-a="ok" aria-label="Correcto">${IC('check')}</button>
-      <button class="ck no ${bad ? 'on' : ''}" data-a="no" aria-label="No coincide">${IC('x')}</button>
+      <button class="ck ok ${ok ? 'on' : ''}" data-a="ok" aria-label="Coincide" title="Coincide">${IC('check')}</button>
+      <button class="ck warn ${dif ? 'on' : ''}" data-a="dif" aria-label="Es diferente" title="Algo es diferente: escribe la cantidad">${IC('alert')}</button>
+      <button class="ck no ${no ? 'on' : ''}" data-a="no" aria-label="No está" title="No está (cuenta 0)">${IC('x')}</button>
     </div>
     ${has ? `<div class="cap-sum ${bad ? 'bad' : 'good'}">
-      <div class="grow"><span class="lbl">CONTADO</span> <b class="cnt">${h(fmt(cap.fisico, 2))}</b>${bad && sys !== null ? ` <span class="dif">(${num(cap.fisico) - num(sys) > 0 ? '+' : ''}${h(fmt(num(cap.fisico) - num(sys), 2))})</span>` : ''}
+      <div class="grow"><span class="lbl">${no ? 'NO ESTÁ' : dif ? 'DIFERENTE · CONTADO' : 'COINCIDE · CONTADO'}</span> <b class="cnt">${h(fmt(cap.fisico, 2))}</b>${bad && sys !== null ? ` <span class="dif">(${num(cap.fisico) - num(sys) > 0 ? '+' : ''}${h(fmt(num(cap.fisico) - num(sys), 2))})</span>` : ''}
       ${cap.obs ? `<div class="sum-obs">${h(cap.obs)}</div>` : ''}</div>
       <button class="btn sm" data-a="edit">${IC('pencil')} Editar</button></div>` : ''}
     <div class="cap-com" ${open ? '' : 'hidden'}>
@@ -1308,11 +1310,17 @@ function bindCard(cic, el) {
     const next = () => { const n = el.nextElementSibling; if (n && n.classList.contains('cap-row')) n.scrollIntoView({ behavior: 'smooth', block: 'center' }); };
     const repaint = () => { const c = Store.get('capturas', id); el.outerHTML = capRowHtml(cic, row, c); bindCapRows1(cic, i); };
     $('[data-a=ok]', el).onclick = async () => {
-      await write({ ok: true, fisico: row.cantidad ?? 0 });
+      await write({ ok: true, estado: 'ok', fisico: row.cantidad ?? 0 });
       repaint(); next();
     };
     const abrir = () => { com.hidden = false; fis.focus(); fis.select(); };
-    $('[data-a=no]', el).onclick = abrir;
+    // X = no está: se guarda 0 sin escribir nada
+    $('[data-a=no]', el).onclick = async () => {
+      await write({ ok: false, estado: 'no', fisico: 0 });
+      repaint(); next();
+    };
+    // advertencia = algo es diferente: se abre para escribir la cantidad que se ve
+    $('[data-a=dif]', el).onclick = () => { const c = Store.get('capturas', id); fis.value = c && c.fisico != null && c.estado === 'dif' ? c.fisico : (row.cantidad ?? ''); abrir(); };
     const ed = $('[data-a=edit]', el);
     if (ed) ed.onclick = () => { const c = Store.get('capturas', id); if (c && c.fisico != null) fis.value = c.fisico; abrir(); };
     $('[data-a=cancel]', el).onclick = () => { com.hidden = true; };
@@ -1324,7 +1332,7 @@ function bindCard(cic, el) {
       const v = numOrNull(fis.value);
       if (v === null) return toast('Escribe la cantidad que ves.');
       const coincide = row.cantidad !== null && v === num(row.cantidad);
-      await write({ ok: coincide, fisico: v });
+      await write({ ok: coincide, estado: coincide ? 'ok' : v === 0 ? 'no' : 'dif', fisico: v });
       saved.textContent = 'Guardado';
       repaint(); next();
     };
