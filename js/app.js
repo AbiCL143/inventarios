@@ -104,12 +104,44 @@ function loadAjustes() {
   slot.innerHTML = d.logo ? `<img class="logo" src="${d.logo}" alt="Logo">` : `<a class="brandmark" href="#plan" title="Inventarios">${marca(38)}</a>`;
 }
 
+// Lotes compuestos: el WMS arma su lote con los últimos 5 dígitos del lote de existencias y le agrega
+// el sufijo (p. ej. existencias 7125207 → WMS 02072625207L9). Otros ya traen el sufijo en los dos.
+// Si un lote de existencias no está igual en el WMS para ese SKU, se busca el lote del WMS con la
+// misma clave (sin sufijo letra+número, últimos 5 dígitos) y se usa ese nombre para comparar.
+const claveLote = (l) => {
+  const t = String(l || '').trim().toUpperCase().replace(/[A-Z]\d{1,2}$/, '');
+  const d = t.replace(/\D/g, '');
+  return d.length >= 5 ? d.slice(-5) : t;
+};
+function unirLotes() {
+  const src = S.ex?.lotes;
+  if (!src) { S.exL = null; S.exLUnidos = 0; return; }
+  const w = new Map();
+  if (S.inv?.rows) for (const r of S.inv.rows) {
+    if (!r.sku || !r.lote) continue;
+    let o = w.get(r.sku); if (!o) w.set(r.sku, o = new Set());
+    o.add(String(r.lote).trim().toUpperCase());
+  }
+  const out = {}; let n = 0;
+  for (const l in src) for (const m of src[l]) {
+    let k = l;
+    const ws = m.sku ? w.get(m.sku) : null;
+    if (ws && !ws.has(String(l).trim().toUpperCase())) {
+      const c = claveLote(l), cands = [...ws].filter(x => claveLote(x) === c);
+      if (cands.length === 1) { k = cands[0]; n++; }
+    }
+    (out[k] = out[k] || []).push(m);
+  }
+  S.exL = out; S.exLUnidos = n;
+}
+
 // Construye los índices de lotes con la existencia elegida (almacén u OK).
 function aplicarCampoExistencia() {
-  if (!S.ex || !S.ex.lotes) return;
+  unirLotes();
+  if (!S.ex || !S.exL) return;
   const campo = S.aj.campoExistencia || 'almacen';
   const idx = {}, idxM = {};
-  for (const l in S.ex.lotes) for (const m of S.ex.lotes[l]) {
+  for (const l in S.exL) for (const m of S.exL[l]) {
     (idx[l] = idx[l] || []).push({ sku: m.sku, producto: m.producto, existencia: campo === 'ok' ? m.ok : m.almacen });
     (idxM[l] = idxM[l] || []).push({ sku: m.sku, producto: m.producto, existencia: m.rech || 0 });
   }
@@ -126,7 +158,7 @@ function autoMap() {
     g(r.sku).wms += num(r.cantidad);
   }
   const campo = S.aj.campoExistencia || 'almacen';
-  if (S.ex?.lotes) for (const l in S.ex.lotes) for (const x of S.ex.lotes[l]) if (x.sku) g(x.sku).alm += num(campo === 'ok' ? x.ok : x.almacen);
+  if (S.exL) for (const l in S.exL) for (const x of S.exL[l]) if (x.sku) g(x.sku).alm += num(campo === 'ok' ? x.ok : x.almacen);
   S._ae = m; S._aeInv = S.inv; S._aeEx = S.ex; S._aeCampo = S.aj.campoExistencia;
   return m;
 }
@@ -162,7 +194,7 @@ function resumenMerma(skus) {
   if (!set.size || (!S.inv && !S.ex)) return null;
   let wms = null, ex = null;
   if (S.inv?.rows && S.rules) { wms = 0; for (const r of S.inv.rows) if (set.has(r.sku) && S.rules.isMerma(r.ubicacion)) wms += num(r.cantidad); }
-  if (S.ex?.lotes) { ex = 0; for (const l in S.ex.lotes) for (const m of S.ex.lotes[l]) if (set.has(m.sku)) ex += num(m.rech); }
+  if (S.exL) { ex = 0; for (const l in S.exL) for (const m of S.exL[l]) if (set.has(m.sku)) ex += num(m.rech); }
   return { wms, ex };
 }
 
@@ -683,19 +715,37 @@ function importarPlan(mesSel) {
       const f = fechaDeDia.get(r.dia) || habiles[r.dia - 1];
       if (f) { r.fecha = f; porDiaN++; }
     });
-    const filas = res.rows.filter(r => r.fecha && r.fecha.slice(0, 7) === mes);
-    const fuera = res.rows.length - filas.length;
-    const skus = new Set(filas.map(r => r.sku));
-    const hechos = filas.filter(r => r.fisico !== null).length;
+    const filasArchivo = res.rows.filter(r => r.fecha && r.fecha.slice(0, 7) === mes);
+    // Plan que no empieza el primer día hábil del mes (por ejemplo "Fecha de inicio del ciclo" = lunes 7)
+    // o que se pasa al mes siguiente: se puede acomodar por número de Día desde el primer día hábil.
+    const conDia = res.rows.filter(r => r.dia > 0);
+    const fechasArch = [...new Set(filasArchivo.map(r => r.fecha))].sort();
+    const alSiguiente = res.rows.filter(r => r.fecha && r.fecha.slice(0, 7) > mes).length;
+    const puedeDia = habiles.length > 0 && conDia.length > 0 && conDia.length >= res.rows.length * 0.9;
+    const difiere = puedeDia && (fechasArch[0] !== habiles[0] || alSiguiente > 0);
+    const filasPorDia = !puedeDia ? filasArchivo : res.rows.filter(r => r.dia > 0 || (r.fecha && r.fecha.slice(0, 7) === mes))
+      .map(r => r.dia > 0 ? { ...r, fecha: habiles[Math.min(r.dia, habiles.length) - 1] } : r);
+    const maxDia = conDia.reduce((m, r) => Math.max(m, r.dia), 0);
+    const fCorta = (d) => d ? new Date(d + 'T00:00:00').toLocaleDateString('es-MX', { weekday: 'long', day: 'numeric', month: 'long' }) : '';
+    let porDia = false;
+    let filas = filasArchivo;
+    const fuera = res.rows.length - filasArchivo.length;
+    const skus = new Set(filasArchivo.map(r => r.sku));
+    const hechos = filasArchivo.filter(r => r.fisico !== null).length;
     const previo = planDe(mes), previos = conteosDe(mes);
-    const ok = await confirmar('Subir plan mensual', `<p>Archivo <b>${h(f.name)}</b>, hoja "${h(res.hoja)}".</p>
-      <p><b>${filas.length}</b> conteos de <b>${skus.size}</b> SKU para <b>${nombreMes(mes)}</b>${hechos ? `, ${hechos} ya con conteo físico` : ''}.</p>
+    const ok = await dialog('Subir plan mensual', `<p>Archivo <b>${h(f.name)}</b>, hoja "${h(res.hoja)}".</p>
+      <p><b>${filasArchivo.length}</b> conteos de <b>${skus.size}</b> SKU para <b>${nombreMes(mes)}</b>${hechos ? `, ${hechos} ya con conteo físico` : ''}.</p>
+      ${puedeDia ? `<div class="msg ${difiere ? 'warn' : 'info'}"><b>¿Desde qué día empieza el plan?</b>
+        <label class="chk" style="margin-top:8px;align-items:flex-start"><input type="radio" name="impModo" value="param" checked> <span><b>Respetar parámetros</b>: usa las fechas del archivo. El Día 1 es el ${h(fCorta(fechasArch[0]))} (según la "Fecha de inicio del ciclo" de la hoja Parámetros)${alSiguiente ? `; ${alSiguiente} conteo(s) caen en el mes siguiente y no entran` : ''}. Entran ${filasArchivo.length} conteos.</span></label>
+        <label class="chk" style="margin-top:6px;align-items:flex-start"><input type="radio" name="impModo" value="dia1"> <span><b>Iniciar desde el día 1</b>: el Día 1 del archivo va al ${h(fCorta(habiles[0]))}, el Día 2 al siguiente día hábil, y así hasta el Día ${maxDia} (${h(fCorta(habiles[Math.min(maxDia, habiles.length) - 1]))}). Entran ${filasPorDia.length} conteos.</span></label></div>` : ''}
       ${previo ? `<div class="msg info">Ya hay un plan de ${nombreMes(mes)} con ${previos.length} conteos. Se actualiza con el archivo: <b>cada día queda con los conteos del archivo</b> y solo se conservan los que agregaste a mano. Lo de días pasados que ya tiene físico no se toca, y se conservan cíclicos, capturas y marcas de movimiento de los conteos que siguen en el plan.</div>` : ''}
       ${porDiaN ? `<div class="msg warn">${porDiaN} renglón(es) no tenían fecha de ${nombreMes(mes)} (celda vacía, fórmula sin valor o fecha de otro mes) y se acomodaron por su número de <b>Día</b>.</div>` : ''}
       ${volteadas ? `<p class="hint">${volteadas} fecha(s) escritas como mes/día se leyeron como día/mes.</p>` : ''}
-      ${fuera ? `<p class="hint">Se ignoran ${fuera} renglones de otros meses.</p>` : ''}
-      ${res.sinFecha?.length ? `<div class="msg warn">${res.sinFecha.length} renglón(es) con código pero sin fecha ni Día no se pudieron leer (por ejemplo fila ${res.sinFecha[0].fila}${res.sinFecha[0].valor ? `: "${h(res.sinFecha[0].valor)}"` : ''}).</div>` : ''}`, 'Usar este plan');
+      ${fuera && !puedeDia ? `<p class="hint">Se ignoran ${fuera} renglones de otros meses.</p>` : ''}
+      ${res.sinFecha?.length ? `<div class="msg warn">${res.sinFecha.length} renglón(es) con código pero sin fecha ni Día no se pudieron leer (por ejemplo fila ${res.sinFecha[0].fila}${res.sinFecha[0].valor ? `: "${h(res.sinFecha[0].valor)}"` : ''}).</div>` : ''}`,
+      [{ label: 'Cancelar', value: false }, { label: 'Usar este plan', cls: 'pri', value: true, onClick: () => { const c = $('input[name=impModo]:checked'); porDia = !!(c && c.value === 'dia1'); } }]);
     if (!ok) return;
+    if (porDia) filas = filasPorDia;
     const cat = new Map(S.catalogo.map(c => [c.sku, c]));
     const todos = [...new Set([...diasHabiles(mes, { sabados: S.aj.sabados, festivos: S.aj.festivos }), ...filas.map(r => r.fecha)])].sort();
     const k = {};
@@ -1210,9 +1260,9 @@ function viewCapturaDetalle(v, r) {
 
 // ===== Análisis por lotes (solo vista de Inventarios; no cambia el plan ni su Excel) =====
 function exLotesDe(skus) {
-  if (!S.ex?.lotes) return null;
+  if (!S.exL) return null;
   const set = new Set(skus || []), campo = S.aj.campoExistencia || 'almacen', out = {};
-  for (const l in S.ex.lotes) for (const m of S.ex.lotes[l]) {
+  for (const l in S.exL) for (const m of S.exL[l]) {
     if (!set.has(m.sku)) continue;
     const o = out[m.sku] = out[m.sku] || {};
     o[l] = (o[l] || 0) + num(campo === 'ok' ? m.ok : m.almacen);
@@ -1222,15 +1272,15 @@ function exLotesDe(skus) {
 // Compara por lote: primero WMS vs existencias y luego WMS vs físico. Cada lote debe cuadrar exacto.
 // Índices por SKU → lote con los archivos de este equipo (WMS sin restos; merma según la regla).
 function lotesVivos() {
-  if (S._lv && S._lvInv === S.inv && S._lvEx === S.ex && S._lvCampo === S.aj.campoExistencia) return S._lv;
+  if (S._lv && S._lvInv === S.inv && S._lvEx === S.exL && S._lvCampo === S.aj.campoExistencia) return S._lv;
   const wms = new Map(), ex = new Map(), campo = S.aj.campoExistencia || 'almacen';
   const add = (map, sku, l, v) => { let o = map.get(sku); if (!o) map.set(sku, o = {}); o[l] = (o[l] || 0) + v; };
   if (S.inv?.rows && S.rules) for (const r of S.inv.rows) {
     if (!r.sku || S.rules.isRestos(r.ubicacion) || (!cuentaMerma() && S.rules.isMerma(r.ubicacion))) continue;
     add(wms, r.sku, r.lote || '', num(r.cantidad));
   }
-  if (S.ex?.lotes) for (const l in S.ex.lotes) for (const m of S.ex.lotes[l]) if (m.sku) add(ex, m.sku, l, num(campo === 'ok' ? m.ok : m.almacen));
-  S._lv = { wms, ex, hayW: !!S.inv, hayE: !!S.ex }; S._lvInv = S.inv; S._lvEx = S.ex; S._lvCampo = S.aj.campoExistencia;
+  if (S.exL) for (const l in S.exL) for (const m of S.exL[l]) if (m.sku) add(ex, m.sku, l, num(campo === 'ok' ? m.ok : m.almacen));
+  S._lv = { wms, ex, hayW: !!S.inv, hayE: !!S.ex }; S._lvInv = S.inv; S._lvEx = S.exL; S._lvCampo = S.aj.campoExistencia;
   return S._lv;
 }
 
@@ -1263,6 +1313,17 @@ function analisisLotes(c) {
     rows.forEach(r => { const cp = caps.find(x => x.i === r.i && !x.extra); if (cp && cp.fisico != null) { const o = g(r.lote); o.fis += num(cp.fisico); o.enF = true; } });
     caps.filter(x => x.extra && x.extra.sku === c.sku).forEach(x => { const o = g(x.extra.lote); o.fis += num(x.fisico); o.enF = true; });
     mermaDe(cic, c.sku).forEach(r => { const o = g(r.lote); o.fis += num(r.cantidad); o.enF = true; });   // merma no contada: suma con lo del sistema
+  }
+  // Lotes compuestos guardados con otro nombre (cíclicos viejos): se juntan por su clave.
+  for (const o of [...m.values()]) {
+    if (!o.enE || o.enW) continue;
+    const par = [...m.values()].filter(x => x !== o && x.enW && !x.enE && claveLote(x.lote) === claveLote(o.lote));
+    if (!par.length) continue;
+    if (par.length === 1) { par[0].ex += o.ex; par[0].enE = true; par[0].fis += o.fis; par[0].enF = par[0].enF || o.enF; m.delete(o.lote); continue; }
+    // Varios lotes del WMS con los mismos 5 dígitos (distinta fecha): se comparan juntos.
+    const u = { lote: par.map(x => x.lote).join(' + '), wms: 0, ex: o.ex, fis: o.fis, enW: true, enE: true, enF: o.enF };
+    par.forEach(x => { u.wms += x.wms; u.fis += x.fis; u.enF = u.enF || x.enF; m.delete(x.lote); });
+    m.delete(o.lote); m.set(u.lote, u);
   }
   if (!m.size) return null;
   const lotes = [...m.values()].sort((a, b) => String(a.lote).localeCompare(String(b.lote)));
@@ -1804,6 +1865,7 @@ async function cargarArchivo(k, file) {
       const rows = await X.readInventarioWorkbook(buf);
       S.inv = { ...meta, rows, resumen: `${rows.length} renglones` };
       await Store.setFile('inventario', S.inv);
+      aplicarCampoExistencia();
     } else if (k === 'existencias') {
       const r = await X.readExistenciasWorkbook(buf);
       S.ex = { ...meta, lotes: r.lotes, columnas: r.columnas, hoja: r.hoja, resumen: `hoja "${r.hoja}" · ${Object.keys(r.lotes).length} lotes` };
