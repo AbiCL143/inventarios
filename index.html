@@ -3,95 +3,116 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="theme-color" content="#0F1520">
+<meta name="theme-color" content="#0A0D14">
 <title>Sistema de Inventarios</title>
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="img/icono.svg">
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('tema')||(matchMedia('(prefers-color-scheme: dark)').matches?'oscuro':'claro')}catch(e){}</script>
 <style>
-  :root{--bg:#0F1520;--panel:#161E2B;--line:#2A3547;--ink:#EDEFF3;--soft:#9AA6B8;--faint:#5E6B80;--accent:#4FA3E3;--hov:#1C2635}
-  :root[data-theme=claro]{--bg:#f4f6f8;--panel:#ffffff;--line:#d8dee4;--ink:#263238;--soft:#5f6d79;--faint:#8a96a1;--hov:#eef2f6}
-  .user{font-size:13px;font-weight:600;white-space:nowrap}
+  :root{--bg:#0A0D14;--panel:#0E131D;--card:#111621;--line:#222A38;--ink:#E9EDF4;--soft:#97A1B2;--faint:#6B7486;--hov:#171D2A;--gold:#E3B14B;--gold-d:#B9822A;--gold-l:#2A2212;--sh:0 0 0 1px rgba(255,255,255,.02)}
+  :root[data-theme=claro]{--bg:#F4F5F7;--panel:#FFFFFF;--card:#FFFFFF;--line:#E3E6EB;--ink:#0F1726;--soft:#5B6474;--faint:#8A93A3;--hov:#F4F5F7;--gold-l:#FBF3E2;--sh:0 1px 2px rgba(16,24,40,.04),0 1px 3px rgba(16,24,40,.06)}
   *{box-sizing:border-box} html,body{height:100%;margin:0}
-  body{font-family:"Segoe UI",system-ui,-apple-system,Roboto,Arial,sans-serif;background:var(--bg);color:var(--ink);display:flex;min-height:100vh}
-  .sidebar{width:270px;flex-shrink:0;background:var(--panel);border-right:1px solid var(--line);display:flex;flex-direction:column;padding:18px 14px;position:sticky;top:0;height:100vh;overflow-y:auto}
-  .brand{display:flex;align-items:center;gap:10px;padding:4px 6px 18px;border-bottom:1px solid var(--line);margin-bottom:14px;min-height:62px}
-  .brand img{max-height:44px;max-width:150px;object-fit:contain;background:#fff;border-radius:8px;padding:3px}
-  .brand .ph{height:40px;padding:0 10px;border:1.5px dashed var(--line);border-radius:8px;display:flex;align-items:center;font-size:12px;color:var(--soft)}
-  .brand .t1{font-weight:700;font-size:15px}.brand .t2{font-size:11.5px;color:var(--faint)}
-  .nav-label{font-size:10.5px;text-transform:uppercase;letter-spacing:1.2px;color:var(--faint);margin:12px 8px 8px}
-  .nav-item{display:flex;gap:12px;padding:11px 12px;border-radius:11px;cursor:pointer;border:1px solid transparent;margin-bottom:5px;text-decoration:none;color:inherit}
+  body{font-family:Inter,"Segoe UI Variable","Segoe UI",system-ui,-apple-system,Roboto,Arial,sans-serif;background:var(--bg);color:var(--ink);display:flex;min-height:100vh;-webkit-font-smoothing:antialiased;font-size:14.5px}
+  .ic{width:16px;height:16px;vertical-align:-3px;flex-shrink:0}
+  .sidebar{width:272px;flex-shrink:0;background:var(--panel);border-right:1px solid var(--line);display:flex;flex-direction:column;padding:18px 14px;position:sticky;top:0;height:100vh;overflow-y:auto}
+  .brand{display:flex;align-items:center;gap:12px;padding:2px 8px 18px;border-bottom:1px solid var(--line);margin-bottom:14px;min-height:62px;color:var(--ink)}
+  .brand svg{height:40px;width:auto;flex-shrink:0}
+  .brand img{max-height:42px;max-width:140px;object-fit:contain;border-radius:8px}
+  .brand .t1{font-weight:700;font-size:15.5px;letter-spacing:-.01em}.brand .t2{font-size:11.5px;color:var(--faint);letter-spacing:.02em}
+  .nav-label{font-size:10.5px;font-weight:700;text-transform:uppercase;letter-spacing:.12em;color:var(--faint);margin:10px 10px 8px}
+  .nav-item{display:flex;gap:12px;align-items:flex-start;padding:10px 12px;border-radius:12px;cursor:pointer;border:1px solid transparent;margin-bottom:4px;text-decoration:none;color:inherit;position:relative;transition:background .15s,border-color .15s}
   .nav-item:hover{background:var(--hov)}
-  .nav-item.active{background:var(--hov);border-color:var(--line)}
-  .nav-icon{width:30px;height:30px;border-radius:8px;display:flex;align-items:center;justify-content:center;background:color-mix(in srgb,var(--c) 22%,transparent);color:var(--c);font-weight:700;font-size:13px;flex-shrink:0}
-  .n1{font-weight:600;font-size:14px}.n2{font-size:12px;color:var(--soft);margin-top:2px;line-height:1.3}
-  .foot{margin-top:auto;font-size:11.5px;color:var(--faint);padding:12px 8px 0}
+  .nav-item.active{background:var(--gold-l);border-color:color-mix(in srgb,var(--gold) 35%,transparent)}
+  .nav-item.active::before{content:"";position:absolute;left:-14px;top:10px;bottom:10px;width:3px;border-radius:0 3px 3px 0;background:var(--gold)}
+  .nav-icon{width:32px;height:32px;border-radius:9px;display:flex;align-items:center;justify-content:center;background:var(--hov);border:1px solid var(--line);color:var(--soft);flex-shrink:0}
+  .nav-item.active .nav-icon{background:linear-gradient(180deg,#EDC163,#D9A23A);border-color:#C9922C;color:#1E1606}
+  .nav-icon .ic{width:16px;height:16px;vertical-align:0}
+  .n1{font-weight:600;font-size:13.5px}.n2{font-size:12px;color:var(--soft);margin-top:2px;line-height:1.35}
+  .foot{margin-top:auto;font-size:11.5px;color:var(--faint);padding:12px 10px 0;border-top:1px solid var(--line);line-height:1.5}
   main{flex:1;display:flex;flex-direction:column;min-width:0}
-  .topbar{display:flex;align-items:center;gap:10px;padding:10px 16px;border-bottom:1px solid var(--line);background:var(--panel)}
-  .crumbs{flex:1;color:var(--soft);font-size:13.5px}.crumbs b{color:var(--ink)}
-  .btn{background:var(--hov);border:1px solid var(--line);color:var(--ink);padding:7px 12px;border-radius:9px;cursor:pointer;font-size:13px}
+  .topbar{display:flex;align-items:center;gap:8px;padding:10px 18px;border-bottom:1px solid var(--line);background:var(--panel);min-height:56px}
+  .crumbs{flex:1;color:var(--soft);font-size:13px}.crumbs b{color:var(--ink);font-weight:600}
+  .btn{display:inline-flex;align-items:center;gap:6px;background:var(--card);border:1px solid var(--line);color:var(--ink);padding:7px 12px;border-radius:10px;cursor:pointer;font-size:13px;font-weight:600;font-family:inherit;transition:background .15s,border-color .15s}
+  .btn:hover{background:var(--hov);border-color:color-mix(in srgb,var(--gold) 50%,var(--line))}
+  #themeBtn{width:36px;height:36px;padding:0;justify-content:center}
+  .user{font-size:13px;font-weight:600;white-space:nowrap;display:inline-flex;gap:6px;align-items:center;padding:6px 11px;border-radius:99px;background:var(--hov);border:1px solid var(--line)}
+  .user:empty{display:none}
+  .user .ic{color:var(--gold)}
   .stage{flex:1;position:relative}
   .frame{position:absolute;inset:0;display:none}.frame.active{display:block}
-  .frame iframe{width:100%;height:100%;border:0;background:#fff}
-  .home{padding:28px;overflow:auto;position:absolute;inset:0}
-  .home h1{margin:0 0 6px;font-size:24px}.home p{color:var(--soft);max-width:720px;line-height:1.5}
-  .cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:14px;margin-top:18px}
-  .card{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:16px;cursor:pointer;text-decoration:none;color:inherit;display:block}
-  .card:hover{border-color:var(--c)}
-  .card h3{margin:10px 0 6px;font-size:16px}.card p{font-size:13px;margin:0}
-  .menu-btn{display:none}
+  .frame iframe{width:100%;height:100%;border:0;background:var(--bg)}
+  .home{padding:36px 40px;overflow:auto;position:absolute;inset:0}
+  .hero{display:flex;align-items:center;gap:22px;padding:26px 28px;border-radius:18px;border:1px solid var(--line);background:radial-gradient(120% 140% at 0% 0%,color-mix(in srgb,var(--gold) 14%,transparent),transparent 55%),var(--card);box-shadow:var(--sh);margin-bottom:22px;color:var(--ink)}
+  .hero svg{height:64px;width:auto;flex-shrink:0}
+  .home h1{margin:0 0 6px;font-size:24px;letter-spacing:-.02em}.home p{color:var(--soft);max-width:720px;line-height:1.55;margin:0}
+  .sec{font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.12em;color:var(--faint);margin:6px 2px 12px}
+  .cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:14px}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:18px;cursor:pointer;text-decoration:none;color:inherit;display:block;box-shadow:var(--sh);transition:border-color .15s,transform .12s}
+  .card:hover{border-color:var(--gold);transform:translateY(-2px)}
+  .card .nav-icon{width:38px;height:38px;border-radius:11px;background:var(--gold-l);border-color:color-mix(in srgb,var(--gold) 35%,transparent);color:var(--gold-d)}
+  :root:not([data-theme=claro]) .card .nav-icon{color:var(--gold)}
+  .card .nav-icon .ic{width:19px;height:19px}
+  .card h3{margin:14px 0 6px;font-size:15.5px;letter-spacing:-.01em}.card p{font-size:13px;margin:0;color:var(--soft);line-height:1.45}
+  .card .go{display:inline-flex;align-items:center;gap:6px;margin-top:14px;font-size:12.5px;font-weight:600;color:var(--gold-d)}
+  :root:not([data-theme=claro]) .card .go{color:var(--gold)}
+  .menu-btn{display:none!important}
   @media (max-width:760px){
     body{display:block}
     .sidebar{position:fixed;z-index:50;left:-290px;transition:left .2s;height:100%}
     .sidebar.open{left:0;box-shadow:0 0 0 100vmax rgba(0,0,0,.5)}
-    .menu-btn{display:inline-block}
+    .menu-btn{display:inline-flex!important}
     main{min-height:100vh}
     .home{position:static;padding:18px}
+    .hero{flex-direction:column;align-items:flex-start;padding:20px}
     .topbar .opt{display:none}
   }
 </style>
 </head>
 <body>
 <aside class="sidebar" id="sb">
-  <div class="brand"><span id="logo"><span class="ph">Tu logo</span></span><div><div class="t1">Inventarios</div><div class="t2">panel unificado</div></div></div>
+  <div class="brand"><span id="logo"></span><div><div class="t1">Inventarios</div><div class="t2">Panel unificado</div></div></div>
   <div class="nav-label">Herramientas</div>
-  <a class="nav-item active" data-t="home" style="--c:#4FA3E3"><div class="nav-icon">◆</div><div><div class="n1">Inicio</div><div class="n2">Vista general</div></div></a>
+  <a class="nav-item active" data-t="home"><div class="nav-icon" data-ic="home"></div><div><div class="n1">Inicio</div><div class="n2">Vista general</div></div></a>
   <div id="nav"></div>
   <div class="foot">Todo corre en tu navegador.<br>Los archivos no se suben a internet.</div>
 </aside>
 <main>
   <div class="topbar">
-    <button class="btn menu-btn" id="menuBtn">☰</button>
+    <button class="btn menu-btn" id="menuBtn" aria-label="Menú" data-ic="menu"></button>
     <div class="crumbs">Inventarios / <b id="crumb">Inicio</b></div>
     <span class="user" id="userName"></span>
-    <button class="btn" id="themeBtn" title="Tema">🌙</button>
-    <button class="btn opt" id="reloadBtn" title="Recargar la herramienta">⟳ Recargar</button>
-    <button class="btn opt" id="newTabBtn" title="Abrir en pestaña nueva">⤢ Nueva pestaña</button>
+    <button class="btn" id="themeBtn" title="Tema"></button>
+    <button class="btn opt" id="reloadBtn" title="Recargar la herramienta"><span data-ic="refresh"></span> Recargar</button>
+    <button class="btn opt" id="newTabBtn" title="Abrir en pestaña nueva"><span data-ic="external"></span> Nueva pestaña</button>
   </div>
   <div class="stage" id="stage">
     <div class="frame active home" id="f-home">
-      <h1>Sistema de Inventarios</h1>
-      <p>Tus herramientas en un solo lugar. Los cíclicos guardan el plan y las capturas (y se sincronizan con tu celular si activas Firebase). Las demás herramientas siguen funcionando igual que antes.</p>
+      <div class="hero"><span id="heroMark"></span><div><h1>Sistema de Inventarios</h1>
+      <p>Tus herramientas en un solo lugar: plan mensual, cíclicos con captura desde el celular y los análisis de WMS, existencias y merma.</p></div></div>
+      <div class="sec">Herramientas</div>
       <div class="cards" id="cards"></div>
     </div>
   </div>
 </main>
+<script src="js/icons.js"></script>
 <script type="module">
   // Lista de herramientas (antes estaba en apps-config.js, que no venía en la carpeta)
   const APPS = [
-    { id: 'ciclicos', name: 'Cíclicos de Inventario', desc: 'Plan mensual, cíclicos por producto o posición, captura en celular e impresión.', short: 'CC', color: '#7CC9A9', path: 'ciclicos.html' },
-    { id: 'auditoria', name: 'Auditoría Base vs WMS', desc: 'Compara existencias base contra WMS para los SKU del plan.', short: 'AU', color: '#4FA3E3', path: 'modulos/auditoria.html' },
-    { id: 'cotejo', name: 'Cotejo WMS · Existencias', desc: 'Tablero de diferencias por lote entre WMS y existencias.', short: 'CW', color: '#DE9F34', path: 'modulos/cotejo-wms.html' },
-    { id: 'conciliacion', name: 'Conciliación de Merma', desc: 'Descuenta lo enviado a Calidad contra el registro interno de mermas.', short: 'CM', color: '#C77DD2', path: 'modulos/conciliacion-merma.html' },
-    { id: 'cruce', name: 'Cruce Merma × Calidad', desc: 'Cruce diario Inventarios × Calidad × Sistemas.', short: 'CR', color: '#E36F6F', path: 'modulos/cruce-merma-calidad.html' },
+    { id: 'ciclicos', name: 'Cíclicos de Inventario', desc: 'Plan mensual, cíclicos por producto o posición, captura en celular e impresión.', icon: 'calendar', path: 'ciclicos.html' },
+    { id: 'auditoria', name: 'Auditoría Base vs WMS', desc: 'Compara existencias base contra WMS para los SKU del plan.', icon: 'search', path: 'modulos/auditoria.html' },
+    { id: 'cotejo', name: 'Cotejo WMS · Existencias', desc: 'Tablero de diferencias por lote entre WMS y existencias.', icon: 'chart', path: 'modulos/cotejo-wms.html' },
+    { id: 'conciliacion', name: 'Conciliación de Merma', desc: 'Descuenta lo enviado a Calidad contra el registro interno de mermas.', icon: 'scale', path: 'modulos/conciliacion-merma.html' },
+    { id: 'cruce', name: 'Cruce Merma × Calidad', desc: 'Cruce diario Inventarios × Calidad × Sistemas.', icon: 'merge', path: 'modulos/cruce-merma-calidad.html' },
   ];
   const mobile = () => matchMedia('(max-width:760px)').matches;
   const nav = document.getElementById('nav'), cards = document.getElementById('cards'), stage = document.getElementById('stage');
   APPS.forEach(a => {
-    nav.insertAdjacentHTML('beforeend', `<a class="nav-item" data-t="${a.id}" href="${a.path}" style="--c:${a.color}"><div class="nav-icon">${a.short}</div><div><div class="n1">${a.name}</div><div class="n2">${a.desc}</div></div></a>`);
-    cards.insertAdjacentHTML('beforeend', `<a class="card" data-t="${a.id}" href="${a.path}" style="--c:${a.color}"><div class="nav-icon">${a.short}</div><h3>${a.name}</h3><p>${a.desc}</p></a>`);
+    nav.insertAdjacentHTML('beforeend', `<a class="nav-item" data-t="${a.id}" href="${a.path}"><div class="nav-icon">${IC(a.icon)}</div><div><div class="n1">${a.name}</div><div class="n2">${a.desc}</div></div></a>`);
+    cards.insertAdjacentHTML('beforeend', `<a class="card" data-t="${a.id}" href="${a.path}"><div class="nav-icon">${IC(a.icon)}</div><h3>${a.name}</h3><p>${a.desc}</p><span class="go">Abrir ${IC('arrow')}</span></a>`);
     stage.insertAdjacentHTML('beforeend', `<div class="frame" id="f-${a.id}"><iframe data-src="${a.path}" title="${a.name}"></iframe></div>`);
   });
+  document.querySelectorAll("[data-ic]").forEach(e => e.insertAdjacentHTML("afterbegin", IC(e.dataset.ic)));
+  document.getElementById('logo').innerHTML = (window.MARCA||(()=>''))(40); document.getElementById('heroMark').innerHTML = (window.MARCA||(()=>''))(64);
   let cur = 'home';
   function go(t) {
     cur = t;
@@ -112,7 +133,7 @@
   document.getElementById('newTabBtn').onclick = () => { const a = APPS.find(x => x.id === cur); if (a) window.open(a.path, '_blank'); };
   // Tema claro/oscuro (se aplica también a las herramientas abiertas) y nombre arriba
   const tb = document.getElementById('themeBtn');
-  const paintTheme = () => { tb.textContent = document.documentElement.dataset.theme === 'oscuro' ? '☀️' : '🌙'; };
+  const paintTheme = () => { tb.innerHTML = IC(document.documentElement.dataset.theme === 'oscuro' ? 'sun' : 'moon'); };
   tb.onclick = () => {
     const t = document.documentElement.dataset.theme === 'oscuro' ? 'claro' : 'oscuro';
     document.documentElement.dataset.theme = t; try { localStorage.setItem('tema', t); } catch (e) {}
@@ -120,7 +141,7 @@
     paintTheme();
   };
   paintTheme();
-  const paintUser = () => { const n = localStorage.getItem('usuarioNombre') || ''; document.getElementById('userName').textContent = n ? '👤 ' + n : ''; };
+  const paintUser = () => { const n = localStorage.getItem('usuarioNombre') || ''; document.getElementById('userName').innerHTML = n ? IC('user') + ' ' + n.replace(/[<>&]/g, '') : ''; };
   paintUser(); window.addEventListener('storage', (e) => { if (e.key === 'usuarioNombre') paintUser(); if (e.key === 'tema') { document.documentElement.dataset.theme = e.newValue; paintTheme(); } });
   setInterval(paintUser, 3000);
   const h0 = location.hash.slice(1); if (h0 && APPS.some(a => a.id === h0) && !mobile()) go(h0);
@@ -129,7 +150,7 @@
   try {
     const { Store } = await import('./js/store.js');
     await Store.init({ cloud: false });
-    const paint = () => { const a = Store.get('ajustes', 'main'); document.getElementById('logo').innerHTML = a?.logo ? `<img src="${a.logo}" alt="Logo">` : '<span class="ph">Tu logo</span>'; };
+    const paint = () => { const a = Store.get('ajustes', 'main'); document.getElementById('logo').innerHTML = a?.logo ? `<img src="${a.logo}" alt="Logo">` : (window.MARCA||(()=>''))(40); };
     paint(); Store.on(({ col }) => col === 'ajustes' && paint());
   } catch (e) { console.warn(e); }
 
