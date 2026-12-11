@@ -62,8 +62,19 @@ async function boot() {
   window.addEventListener('message', (e) => { if (e.origin === location.origin && e.data?.tipo === 'abrirSync') syncDialog(); });
   window.addEventListener('storage', (e) => { if (e.key === 'tema' && e.newValue) { document.documentElement.dataset.theme = e.newValue; pintarTema(); } });
   let pending = null;
-  Store.on(({ col, ids, remote }) => {
+  Store.on(async ({ col, ids, remote }) => {
     if (col === 'ajustes') { loadAjustes(); aplicarCampoExistencia(); recomputeCatalogo(); }
+    if (col === 'archivos') return;   // partes de archivos: se avisan como 'files' cuando están completos
+    if (col === 'files' && remote) {
+      // llegó un archivo cargado en otro equipo o por otra cuenta
+      const k = { inventario: 'inv', existencias: 'ex', machote: 'mach', movimientos: 'mov', formato: 'fmt' };
+      for (const key of ids) if (k[key]) S[k[key]] = await Store.getFile(key);
+      aplicarCampoExistencia(); recomputeCatalogo();
+      if (ids.includes('movimientos')) autoMov();
+      clearTimeout(pending); pending = setTimeout(render, 120);
+      toast('Se actualizaron los archivos cargados desde otro equipo.');
+      return;
+    }
     if (S.mute) return;
     if (col === 'capturas' && route().name === 'cap-det') { patchCapturas(ids); return; }
     clearTimeout(pending); pending = setTimeout(render, 120);
@@ -270,7 +281,7 @@ function viewPlan(v) {
     html += `<div class="msg info">${sinExist.length} SKU del plan ya no tienen existencia en el último archivo cargado. Sus conteos se conservan; si quieres quitarlos de los días que faltan usa “Re-generar pendientes”.</div>`;
   }
   if (!S.catalogo.length) {
-    html += `<div class="msg warn">Para detectar productos nuevos carga el archivo de existencias en <a href="#archivos">Archivos</a> (en este equipo).</div>`;
+    html += `<div class="msg warn">Para detectar productos nuevos carga el archivo de existencias en <a href="#archivos">Archivos</a>.</div>`;
   }
 
   // ---- KPIs ----
@@ -808,7 +819,7 @@ async function exportarPlanXlsx(mes) {
 function viewNuevo(v) {
   const N = S.nuevo;
   if (!S.inv) {
-    v.innerHTML = `<div class="card empty"><div class="big">${IC('folder')}</div><p>Para crear cíclicos necesito el <b>inventario WMS</b> en este equipo.</p><p class="hint">Cárgalo en <a href="#archivos">Archivos y ajustes</a> (normalmente desde la PC). Los cíclicos que crees se verán en tu celular para capturar.</p></div>`;
+    v.innerHTML = `<div class="card empty"><div class="big">${IC('folder')}</div><p>Para crear cíclicos necesito el <b>inventario WMS</b>.</p><p class="hint">Cárgalo en <a href="#archivos">Archivos y ajustes</a> desde cualquier equipo: llega solo a los demás equipos y cuentas al sincronizar.</p></div>`;
     return;
   }
   const skuOpts = skuOptions();
@@ -1112,7 +1123,7 @@ function viewCapturaDetalle(v, r) {
       <div class="grow"></div>
       <button class="btn danger" id="btnDel">Eliminar cíclico</button>
     </div>
-    ${!S.mach ? `<p class="hint only-pc">Para el Excel con tu formato carga el machote en <a href="#archivos">Archivos</a>. La impresión directa funciona sin él.</p>` : ''}
+    <p class="hint only-pc">${S.mach ? `Se imprime y descarga con tu formato (${h(S.mach.nombre || '')}).` : 'Se usa el formato base. Para usar el tuyo, súbelo en <a href="#archivos">Archivos y ajustes</a>.'}</p>
   </div>`;
 
   const bus = $('#capBus');
@@ -1212,7 +1223,7 @@ function verLotes(c) {
   const body = `<p style="margin:0"><b>${h(c.sku)}</b> · ${h(c.producto || '')}<br><span class="hint">${fechaLarga(c.fecha)} · ${a.cic ? `cíclico "${h(a.cic.titulo)}"` : 'sin cíclico todavía'} · ${h(nomCampo())}</span></p>
     ${a.conFis ? '' : '<p class="hint" style="margin:0">Aún sin conteo físico: se compara WMS contra existencias. El físico se suma al terminar el cíclico.</p>'}
     ${a.malos ? `<div class="msg ${a.posibleAjuste ? 'info' : 'warn'}">${a.malos} lote(s) con diferencia.${a.posibleAjuste ? ' Los totales sí cuadran: <b>posible ajuste</b> (por ejemplo, movimiento de merma entre lotes).' : ''}</div>` : '<div class="msg info">Todos los lotes cuadran exacto.</div>'}
-    ${a.hayEx ? '' : '<p class="hint">Sin archivo de existencias en este equipo (o al crear el cíclico): solo se compara WMS contra físico.</p>'}
+    ${a.hayEx ? '' : '<p class="hint">Sin archivo de existencias (o al crear el cíclico): solo se compara WMS contra físico.</p>'}
     <div class="tbl-wrap"><table class="t lotes"><thead><tr><th>Lote</th><th>WMS</th><th>Existencias</th><th>Físico</th><th>WMS − Exist.</th><th>Físico − WMS</th><th>Estado</th></tr></thead><tbody>
     ${a.lotes.map(o => `<tr class="${o.estado === 'Correcto' ? '' : 'bad'}"><td>${h(o.lote)}</td><td class="num">${f(o.wms)}</td><td class="num">${a.hayEx ? f(o.ex) : '—'}</td><td class="num">${a.conFis ? f(o.fis) : '—'}</td>
       <td class="num ${o.okWE ? '' : 'neg'}">${a.hayEx ? d(o.wms - o.ex) : '—'}</td><td class="num ${o.okWF ? '' : 'neg'}">${a.conFis ? d(o.fis - o.wms) : '—'}</td><td>${o.estado === 'Correcto' ? `<span class="lote-ok">${IC('check')} Correcto</span>` : `<b class="lote-bad">${h(o.estado)}</b>`}</td></tr>`).join('')}
@@ -1492,6 +1503,10 @@ function datosCiclico(cic) {
 
 function imprimirCiclico(cic, enBlanco) { imprimirVarios([cic], enBlanco); }
 function imprimirVarios(cics, enBlanco) {
+  if (S.mach?.buf) {
+    toast('Preparando la impresión con tu formato…');
+    return (async () => { try { const bufs = []; for (const c of cics) bufs.push((await machoteXlsx(c, { enBlanco })).buffer); await imprimirConFormato(bufs); } catch (e) { console.error(e); toast('No se pudo usar tu formato: ' + e.message, 5000); } })();
+  }
   const logo = S.aj.logo ? `<img src="${S.aj.logo}">` : '';
   $('#print').innerHTML = cics.map((cic, idx) => {
     const det = datosCiclico(cic);
@@ -1518,6 +1533,23 @@ function imprimirVarios(cics, enBlanco) {
 }
 
 function imprimirConteoCiegoDia(lista) {
+  if (S.mach?.buf) {
+    // con el formato subido: una hoja con todos los productos del día, sin cantidades del sistema
+    return (async () => {
+      try {
+        const { generateCiclico } = await import('./excel.js');
+        const det = [];
+        lista.forEach(c => {
+          const rows = S.inv ? filtrarInventario(S.inv.rows, { tipo: 'producto', skus: [c.sku] }, S.rules, false) : [];
+          if (!rows.length) det.push({ sku: c.sku, descripcion: c.producto, cantidad: null });
+          rows.forEach(r => det.push({ id_qr: r.id_qr || '', sku: c.sku, descripcion: c.producto, cantidad: null, lote: r.lote || '', ubicacion: r.ubicacion || '' }));
+        });
+        const f = lista[0] ? new Date(lista[0].fecha + 'T00:00:00') : new Date();
+        const { buffer } = await generateCiclico(await formatoBuf(), 'Conteo ciego', det, [], [], f, '');
+        await imprimirConFormato([buffer]);
+      } catch (e) { console.error(e); toast('No se pudo usar tu formato: ' + e.message, 5000); }
+    })();
+  }
   const logo = S.aj.logo ? `<img src="${S.aj.logo}">` : '';
   let n = 0;
   const filas = lista.map(c => {
@@ -1532,16 +1564,35 @@ function imprimirConteoCiegoDia(lista) {
   setTimeout(() => window.print(), 50);
 }
 
-async function machoteXlsx(cic) {
+// Formato del cíclico: el que se subió en Ajustes; si no hay, el formato base de la app.
+async function formatoBuf() {
+  if (S.mach?.buf) return S.mach.buf;
+  if (!S._fmtBase) { const r = await fetch('plantillas/ciclico-base.xlsx'); if (!r.ok) throw new Error('No se encontró el formato base'); S._fmtBase = await r.arrayBuffer(); }
+  return S._fmtBase;
+}
+async function machoteXlsx(cic, { enBlanco = false } = {}) {
   const { generateCiclico } = await import('./excel.js');
-  const det = datosCiclico(cic);
+  let det = datosCiclico(cic);
+  if (enBlanco) det = det.filter(d => !d.extra).map(d => ({ ...d, cantidad: null, fisico: null, obs: '' }));
   const loteRows = (cic.lotes || []).map(x => [x.l, x.e]);
   const mermaRows = (cic.mermaLotes || []).map(x => [x.l, x.e]);
-  return generateCiclico(S.mach.buf, cic.titulo, det, loteRows, mermaRows, new Date(cic.fecha + 'T00:00:00'), cic.contador);
+  return generateCiclico(await formatoBuf(), cic.titulo, det, loteRows, mermaRows, new Date(cic.fecha + 'T00:00:00'), cic.contador);
+}
+// Imprime una o varias hojas con el formato subido (solo columnas A a I).
+async function imprimirConFormato(buffers) {
+  const { hojaHtml } = await import('./excel.js');
+  const hojas = [];
+  for (const b of buffers) hojas.push(await hojaHtml(b));
+  const ANCHO = 740; // ancho útil de una hoja carta vertical
+  let pg = document.getElementById('pgFmt');
+  if (!pg) { pg = document.createElement('style'); pg.id = 'pgFmt'; document.head.appendChild(pg); }
+  pg.textContent = '@media print{@page{size:letter portrait;margin:8mm}}';
+  window.addEventListener('afterprint', () => { pg.textContent = ''; }, { once: true });
+  $('#print').innerHTML = hojas.map((x, i) => `<div class="xpage ${i < hojas.length - 1 ? 'pb' : ''}" style="zoom:${Math.min(1, ANCHO / x.ancho).toFixed(3)}">${x.html}</div>`).join('');
+  setTimeout(() => window.print(), 80);
 }
 const safeName = (s) => (String(s).replace(/[^\w\-. ]+/g, '_').trim().slice(0, 80) || 'ciclico');
 async function descargarExcel(cic) {
-  if (!S.mach) return toast('Carga tu machote (.xlsx) en Archivos para descargar con tu formato.');
   try {
     const { buffer, warnings } = await machoteXlsx(cic);
     saveAs(new Blob([buffer]), `CICLICO_${safeName(cic.titulo)}_${cic.fecha}.xlsx`);
@@ -1550,7 +1601,6 @@ async function descargarExcel(cic) {
 }
 async function zipTerminados(cics) {
   if (!cics.length) return toast('No hay cíclicos terminados hoy.');
-  if (!S.mach) return toast('Carga tu machote en Archivos.');
   const zip = new JSZip();
   for (const c of cics) { const { buffer } = await machoteXlsx(c); zip.file(`CICLICO_${safeName(c.titulo)}_${c.fecha}.xlsx`, buffer); }
   saveAs(await zip.generateAsync({ type: 'blob' }), `ciclicos_${today()}.zip`);
@@ -1563,13 +1613,13 @@ function viewArchivos(v) {
   const A = S.aj, st = Store.status();
   const f = (o) => o ? `<span style="color:var(--green)">${IC('check')} ${h(o.nombre)} · ${new Date(o.fecha).toLocaleString('es-MX', { dateStyle: 'short', timeStyle: 'short' })}${o.resumen ? ' · ' + h(o.resumen) : ''}</span>` : 'No cargado';
   v.innerHTML = `
-  <div class="card"><h2>Archivos de este equipo</h2>
-    <p class="hint">Se leen y se guardan <b>solo en este navegador</b>; no se suben a internet. Vuelve a cargarlos cuando cambien: el plan detecta productos nuevos solo.</p>
+  <div class="card"><h2>Archivos</h2>
+    <p class="hint">Se leen en tu navegador y se comparten comprimidos con tus otros equipos y con las cuentas autorizadas (en tu Firebase privado, no en GitHub). Basta con cargarlos en un equipo; los demás los reciben solos al sincronizar. Vuelve a cargarlos cuando cambien: el plan detecta productos nuevos solo.</p>
     <div class="tbl-wrap" style="max-height:none"><table class="t"><tbody>
       <tr><td><b>Inventario WMS</b><div class="hint" style="margin:0">Id QR, SKU, Descripción, Cantidad, Lote, Posición</div></td><td>${f(S.inv)}</td><td><input type="file" accept=".xlsx" data-k="inventario"></td></tr>
       <tr><td><b>Existencias base</b><div class="hint" style="margin:0">Columnas 1, 2 y 3 (SKU, Producto, Lote) + Existencia en almacén y Existencia OK</div></td><td>${f(S.ex)}${S.ex?.columnas ? `<div class="hint" style="margin:2px 0 0">Almacén: ${h(S.ex.columnas.almacen)} · OK: ${h(S.ex.columnas.ok)}</div>` : ''}</td><td><input type="file" accept=".xlsx" data-k="existencias"></td></tr>
       <tr><td><b>Cargas y descargas del día</b><div class="hint" style="margin:0">Destino, Cantidad, SKU, Producto. Todo lo que venga aquí (cualquier color o cantidad) se marca en el plan de hoy como en movimiento. Se valida por SKU y por nombre de producto.</div></td><td>${f(S.mov)}</td><td><input type="file" accept=".xlsx,.xls" data-k="movimientos"></td></tr>
-      <tr><td><b>Formato de cíclico (machote)</b><div class="hint" style="margin:0">Tu plantilla .xlsx para imprimir</div></td><td>${f(S.mach)}</td><td><input type="file" accept=".xlsx" data-k="machote"></td></tr>
+      <tr><td><b>Formato de cíclico</b><div class="hint" style="margin:0">Se usa para imprimir y descargar todos los cíclicos y conteos (solo se imprimen las columnas A a I). Si no subes uno, se usa el formato base.</div></td><td>${S.mach ? f(S.mach) : '<span class="muted">Formato base</span>'}${S.mach ? ` <button class="btn xs ghost" id="btnQuitarFmt">${IC('x')} Usar el formato base</button>` : ''}</td><td><input type="file" accept=".xlsx" data-k="machote"></td></tr>
     </tbody></table></div><div id="fileMsg"></div></div>
 
   <div class="card"><h2>Tu logo</h2><p class="hint">Aparece arriba en la app y en las hojas impresas. Se sincroniza con tu celular.</p>
@@ -1610,6 +1660,10 @@ function viewArchivos(v) {
   $$('input[type=file][data-k]', v).forEach(inp => inp.onchange = () => cargarArchivo(inp.dataset.k, inp.files[0]));
   $('#logoIn').onchange = (e) => cargarLogo(e.target.files[0]);
   $('#logoDel') && ($('#logoDel').onclick = () => Store.put('ajustes', { ...S.aj, id: 'main', logo: null }));
+  $('#btnQuitarFmt') && ($('#btnQuitarFmt').onclick = async () => {
+    if (!await confirmar('Formato de cíclico', '<p>Se dejará de usar tu formato y se volverá al formato base, en todos los equipos.</p>', 'Usar el formato base')) return;
+    S.mach = null; await Store.quitarFile('machote'); render(); toast('Se usará el formato base.');
+  });
   $('#btnIn') && ($('#btnIn').onclick = () => Store.signIn().catch(e => toast(e.message, 5000)));
   $('#btnOut') && ($('#btnOut').onclick = () => Store.signOut());
   $('#btnSaveAj').onclick = async () => {

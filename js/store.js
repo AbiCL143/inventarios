@@ -7,14 +7,16 @@
 //   sube a Firestore y los cambios de otros dispositivos (celular/PC)
 //   llegan en vivo. Solo se descargan documentos que cambiaron desde la
 //   última sincronización (consulta por _srv), para gastar pocas lecturas.
-// • Los archivos pesados (inventario WMS, existencias, machote) se quedan
-//   SOLO en el dispositivo donde se cargaron ("files").
+// • Los archivos ya leídos (inventario WMS, existencias, formato de cíclico,
+//   cargas y descargas) se guardan en el equipo ("files") y además se suben
+//   comprimidos y en partes a la colección "archivos", para que el celular y
+//   las otras cuentas los reciban solos.
 // =====================================================================
 import { FIREBASE_CONFIG } from './firebase-config.js';
 
 const DB_NAME = 'suite-inventarios';
 const DB_VER = 1;
-export const SYNCED = ['ajustes', 'planes', 'conteos', 'ciclicos', 'capturas'];
+export const SYNCED = ['ajustes', 'planes', 'conteos', 'ciclicos', 'capturas', 'archivos'];
 // Espacio compartido en la nube: todas las cuentas autorizadas en las reglas
 // de Firestore ven y editan los mismos planes, cíclicos y capturas.
 const ESPACIO = 'principal';
@@ -64,6 +66,7 @@ export const Store = {
     idb = await openDB();
     const rows = await req2p(tx('docs').objectStore('docs').getAll());
     rows.forEach(r => { if (cache[r.col]) cache[r.col].set(r.id, r.data); });
+    if (useCloud) armarArchivos().catch(e => console.warn('archivos', e));
     window.addEventListener('online', () => { status.online = true; emitStatus(); pushDirty(); });
     window.addEventListener('offline', () => { status.online = false; emitStatus(); });
     emitStatus();
@@ -104,7 +107,20 @@ export const Store = {
 
   // ---- archivos locales (no se sincronizan) ----
   async getFile(key) { const r = await req2p(tx('files').objectStore('files').get(key)); return r ? r.val : null; },
-  async setFile(key, val) { await req2p(tx('files', 'readwrite').objectStore('files').put({ key, val })); emit('files', [key], false); },
+  async setFile(key, val, { compartir = true } = {}) {
+    if (val && compartir) val = { ...val, _ver: Date.now() + '-' + Math.random().toString(36).slice(2, 7) };
+    await req2p(tx('files', 'readwrite').objectStore('files').put({ key, val }));
+    emit('files', [key], false);
+    if (val && compartir && FIREBASE_CONFIG) await subirArchivo(key, val).catch(e => { status.error = 'No se pudo compartir el archivo: ' + e.message; emitStatus(); console.error(e); });
+  },
+
+  // Quita un archivo aquí y en la nube (los demás equipos también lo quitan).
+  async quitarFile(key) {
+    await req2p(tx('files', 'readwrite').objectStore('files').delete(key));
+    emit('files', [key], false);
+    const meta = cache.archivos.get(key);
+    if (meta && !meta._del) { const ids = [key]; for (let i = 0; i < (meta.partes || 0); i++) ids.push(`${key}~${i}`); await this.delMany('archivos', ids); }
+  },
 
   // ---- sesión ----
   signIn: () => cloud.signIn ? cloud.signIn() : Promise.reject(new Error('Firebase no está configurado')),
@@ -171,6 +187,7 @@ async function listen(col) {
   let lastSrv = (await getMeta(metaKey)) || 0;
   // margen de 2 min para no perder cambios por desfase de relojes
   const q = fs.query(fs.collection(db, ...ruta(col)), fs.where('_srv', '>', fs.Timestamp.fromMillis(Math.max(0, lastSrv - 120000))));
+  let primera = false;
   return fs.onSnapshot(q, { includeMetadataChanges: false }, async (snap) => {
     const incoming = [];
     let maxSrv = lastSrv;
@@ -189,8 +206,10 @@ async function listen(col) {
     if (incoming.length) {
       await putLocalRaw(col, incoming);
       emit(col, incoming.map(d => d.id), true);
+      if (col === 'archivos') armarArchivos().catch(e => console.warn('archivos', e));
     }
     if (maxSrv > lastSrv) { lastSrv = maxSrv; setMeta(metaKey, lastSrv); }
+    if (col === 'archivos' && !primera) { primera = true; compartirPendientes().catch(e => console.warn('archivos', e)); }
     if (status.mode !== 'nube') { status.mode = 'nube'; }
     emitStatus();
   }, (err) => { status.mode = 'error'; status.error = msgError(err); emitStatus(); console.error(err); });
@@ -232,8 +251,9 @@ async function pushDirty() {
       const dirty = [];
       cache[col].forEach(d => { if (d._dirty && inflight.get(col + '/' + d.id) !== d._upd) dirty.push(d); });
       // lotes de máx. 400 escrituras (límite de Firestore: 500)
-      for (let i = 0; i < dirty.length; i += 400) {
-        const chunk = dirty.slice(i, i + 400);
+      const tam = col === 'archivos' ? 6 : 400;
+      for (let i = 0; i < dirty.length; i += tam) {
+        const chunk = dirty.slice(i, i + tam);
         const b = fs.writeBatch(db);
         chunk.forEach(d => {
           inflight.set(col + '/' + d.id, d._upd);
@@ -253,4 +273,76 @@ async function pushDirty() {
       }
     }
   } finally { pushing = false; }
+}
+
+// =====================================================================
+// Archivos compartidos: JSON → gzip → base64, en partes de ~600 KB
+// (el límite de Firestore es 1 MB por documento).
+// =====================================================================
+const PARTE = 600000;
+const ab2b64 = (ab) => { const u = new Uint8Array(ab); let s = ''; for (let i = 0; i < u.length; i += 0x8000) s += String.fromCharCode.apply(null, u.subarray(i, i + 0x8000)); return btoa(s); };
+const b642ab = (b) => { const s = atob(b); const u = new Uint8Array(s.length); for (let i = 0; i < s.length; i++) u[i] = s.charCodeAt(i); return u.buffer; };
+async function comprimir(val) {
+  const json = JSON.stringify(val, (k, x) => x instanceof ArrayBuffer ? { __ab: ab2b64(x) } : (ArrayBuffer.isView(x) ? { __ab: ab2b64(x.buffer.slice(x.byteOffset, x.byteOffset + x.byteLength)) } : x));
+  const gz = await new Response(new Blob([json]).stream().pipeThrough(new CompressionStream('gzip'))).arrayBuffer();
+  return ab2b64(gz);
+}
+async function descomprimir(b64) {
+  const txt = await new Response(new Blob([b642ab(b64)]).stream().pipeThrough(new DecompressionStream('gzip'))).text();
+  return JSON.parse(txt, (k, x) => (x && typeof x === 'object' && typeof x.__ab === 'string') ? b642ab(x.__ab) : x);
+}
+async function subirArchivo(key, val) {
+  const data = await comprimir(val);
+  const partes = Math.max(1, Math.ceil(data.length / PARTE));
+  const prev = cache.archivos.get(key);
+  const docs = [{ id: key, ver: val._ver, partes, nombre: val.nombre || '', fecha: val.fecha || Date.now(), resumen: val.resumen || '', tam: data.length }];
+  for (let i = 0; i < partes; i++) docs.push({ id: `${key}~${i}`, ver: val._ver, data: data.slice(i * PARTE, (i + 1) * PARTE) });
+  await Store.putMany('archivos', docs);
+  const sobran = [];
+  for (let i = partes; i < (prev && !prev._del ? prev.partes : 0); i++) sobran.push(`${key}~${i}`);
+  if (sobran.length) await Store.delMany('archivos', sobran);
+}
+let armando = false, otraVez = false;
+async function armarArchivos() {
+  if (armando) { otraVez = true; return; }
+  armando = true;
+  try {
+    do {
+      otraVez = false;
+      for (const meta of cache.archivos.values()) {
+        if (meta.id.includes('~')) continue;
+        if (meta._del) {
+          const loc = await Store.getFile(meta.id);
+          if (loc && loc._ver && !meta._dirty) { await req2p(tx('files', 'readwrite').objectStore('files').delete(meta.id)); emit('files', [meta.id], true); }
+          continue;
+        }
+        if (!meta.ver) continue;
+        const local = await Store.getFile(meta.id);
+        if (local && local._ver === meta.ver) continue;
+        const partes = [];
+        for (let i = 0; i < meta.partes; i++) { const d = cache.archivos.get(`${meta.id}~${i}`); if (!d || d._del || d.ver !== meta.ver) { partes.length = 0; break; } partes.push(d.data); }
+        if (partes.length !== meta.partes) continue;   // faltan partes: se arma cuando lleguen
+        try {
+          const val = await descomprimir(partes.join(''));
+          val._ver = meta.ver;
+          await req2p(tx('files', 'readwrite').objectStore('files').put({ key: meta.id, val }));
+          emit('files', [meta.id], true);
+        } catch (e) { console.warn('No se pudo armar', meta.id, e); }
+      }
+    } while (otraVez);
+  } finally { armando = false; }
+}
+
+// Archivos que se cargaron en este equipo antes de que existiera esta función
+// (o sin internet): se suben una vez si la nube no tiene una versión más nueva.
+async function compartirPendientes() {
+  const keys = await req2p(tx('files').objectStore('files').getAllKeys());
+  for (const key of keys) {
+    const local = await Store.getFile(key); if (!local) continue;
+    const meta = cache.archivos.get(key);
+    if (meta && (meta._del || meta.ver === local._ver || (meta.fecha || 0) >= (local.fecha || 0))) continue;
+    const val = local._ver ? local : { ...local, _ver: Date.now() + '-' + Math.random().toString(36).slice(2, 7) };
+    if (!local._ver) await req2p(tx('files', 'readwrite').objectStore('files').put({ key, val }));
+    await subirArchivo(key, val);
+  }
 }

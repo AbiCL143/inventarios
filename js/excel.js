@@ -573,6 +573,7 @@ export async function generateCiclico(machoteBuffer, titulo, detailRows, loteRow
     warnings.push(`'${titulo}': no fue posible ubicar todos los lotes en la tabla MERMA (${mermaRows.length}); revisa el archivo generado.`);
   }
 
+  fijarImpresion(ws); // al imprimir el Excel solo sale la hoja de conteo (A:I)
   const arrayBuffer = await wb.xlsx.writeBuffer();
   return { buffer: arrayBuffer, warnings };
 }
@@ -621,4 +622,131 @@ export function readFileAsArrayBuffer(file) {
     r.onerror = () => reject(r.error);
     r.readAsArrayBuffer(file);
   });
+}
+
+// ---------------------------------------------------------------------
+// Formato de cíclico: área de impresión y vista para imprimir.
+// Solo se imprimen las columnas de la hoja de conteo (A a I); las tablas
+// de la derecha (lotes, merma, comentarios) se llenan pero no se imprimen.
+// ---------------------------------------------------------------------
+export const COLS_IMPRESION = 9; // A..I
+
+function ultimaFilaImpresion(ws) {
+  let last = 1;
+  ws.eachRow({ includeEmpty: true }, (row, r) => {
+    for (let c = 1; c <= COLS_IMPRESION; c++) {
+      const cell = row.getCell(c);
+      const b = cell.border || {};
+      if ((cell.value !== null && cell.value !== undefined && cell.value !== '') || b.top || b.bottom || b.left || b.right) { last = Math.max(last, r); break; }
+    }
+  });
+  (ws.model.merges || []).forEach(m => { const r = parseRange(m); if (r.minCol <= COLS_IMPRESION) last = Math.max(last, r.maxRow); });
+  return last;
+}
+
+// Deja lista el área de impresión (A1:I última fila) y que quepa a lo ancho.
+export function fijarImpresion(ws) {
+  const last = ultimaFilaImpresion(ws);
+  ws.pageSetup = { ...(ws.pageSetup || {}), printArea: `A1:I${last}`, fitToPage: true, fitToWidth: 1, fitToHeight: 0, orientation: ws.pageSetup?.orientation || 'portrait' };
+  return last;
+}
+
+const BORDE = { thin: '1px solid', hair: '1px solid', medium: '2px solid', thick: '3px solid', double: '3px double', dotted: '1px dotted', dashed: '1px dashed', mediumDashed: '2px dashed', dashDot: '1px dashed', mediumDashDot: '2px dashed', slantDashDot: '2px dashed' };
+const color = (c, def) => { if (!c) return def; if (c.argb && c.argb.length === 8) return '#' + c.argb.slice(2); if (c.argb) return '#' + c.argb; if (c.theme === 1 || c.theme === 0) return c.theme === 1 ? '#000' : '#fff'; return def; };
+const escH = (s) => String(s ?? '').replace(/[&<>"]/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[ch]));
+
+function valorVisible(ws, cell) {
+  let v = cell.value;
+  if (v === null || v === undefined) return '';
+  if (typeof v === 'object' && !(v instanceof Date)) {
+    if (v.richText) return v.richText.map(t => t.text).join('');
+    if (v.formula || v.sharedFormula) {
+      const f = v.formula || '';
+      const m = /^\+?SUM\((\$?[A-Z]+\$?\d+):(\$?[A-Z]+\$?\d+)\)$/i.exec(f.replace(/\s/g, ''));
+      if (m) { // suma simple: se calcula para que salga el total en la hoja
+        const r = parseRange(m[1].replace(/\$/g, '') + ':' + m[2].replace(/\$/g, ''));
+        let s = 0, hay = false;
+        for (let rr = r.minRow; rr <= r.maxRow; rr++) for (let cc = r.minCol; cc <= r.maxCol; cc++) { const x = ws.getCell(rr, cc).value; if (typeof x === 'number') { s += x; hay = true; } }
+        return hay ? s : '';
+      }
+      return v.result !== undefined && typeof v.result !== 'object' ? v.result : '';
+    }
+    if (v.text) return v.text;
+    if (v.hyperlink) return v.text || v.hyperlink;
+    return '';
+  }
+  return v;
+}
+function texto(v, numFmt) {
+  if (v instanceof Date) return v.toLocaleDateString('es-MX', { day: '2-digit', month: '2-digit', year: 'numeric', timeZone: 'UTC' });
+  if (typeof v === 'number') return Number.isInteger(v) ? v.toLocaleString('es-MX') : v.toLocaleString('es-MX', { maximumFractionDigits: 2 });
+  return String(v);
+}
+
+// Convierte la hoja (ya llena) en HTML con su formato: anchos, altos, celdas
+// combinadas, bordes, rellenos, letra, alineación y el logo.
+export async function hojaHtml(buffer) {
+  const wb = new ExcelJS.Workbook();
+  await wb.xlsx.load(buffer.slice ? buffer.slice(0) : buffer);
+  const ws = wb.worksheets[0];
+  const last = ultimaFilaImpresion(ws);
+  const colW = []; for (let c = 1; c <= COLS_IMPRESION; c++) { const w = ws.getColumn(c).width; colW.push(Math.round((w || 8.43) * 7 + 5)); }
+  const rowH = []; for (let r = 1; r <= last; r++) { const hgt = ws.getRow(r).height; rowH.push(Math.round((hgt || 15) * 4 / 3)); }
+  const merges = (ws.model.merges || []).map(parseRange).filter(m => m.minCol <= COLS_IMPRESION && m.minRow <= last);
+  const tapada = new Set(), ancla = new Map();
+  merges.forEach(m => {
+    const maxC = Math.min(m.maxCol, COLS_IMPRESION), maxR = Math.min(m.maxRow, last);
+    ancla.set(`${m.minRow},${m.minCol}`, { rs: maxR - m.minRow + 1, cs: maxC - m.minCol + 1, m });
+    for (let r = m.minRow; r <= maxR; r++) for (let c = m.minCol; c <= maxC; c++) if (r !== m.minRow || c !== m.minCol) tapada.add(`${r},${c}`);
+  });
+  const borde = (b) => b && b.style ? `${BORDE[b.style] || '1px solid'} ${color(b.color, '#000')}` : '';
+  let filas = '';
+  for (let r = 1; r <= last; r++) {
+    let tds = '';
+    for (let c = 1; c <= COLS_IMPRESION; c++) {
+      if (tapada.has(`${r},${c}`)) continue;
+      const cell = ws.getCell(r, c);
+      const a = ancla.get(`${r},${c}`);
+      const st = [];
+      const f = cell.font || {};
+      if (f.bold) st.push('font-weight:700'); if (f.italic) st.push('font-style:italic');
+      if (f.size) st.push(`font-size:${f.size}pt`); if (f.color) st.push(`color:${color(f.color, '#000')}`);
+      if (f.underline) st.push('text-decoration:underline');
+      const fill = cell.fill;
+      if (fill && fill.type === 'pattern' && fill.pattern === 'solid') { const bg = color(fill.fgColor, ''); if (bg) st.push(`background:${bg}`); }
+      // bordes: en celdas combinadas se toman del borde exterior
+      const bR = a ? ws.getCell(r, Math.min(a.m.maxCol, COLS_IMPRESION)) : cell, bB = a ? ws.getCell(Math.min(a.m.maxRow, last), c) : cell;
+      const bd = cell.border || {};
+      if (bd.top) st.push(`border-top:${borde(bd.top)}`); if (bd.left) st.push(`border-left:${borde(bd.left)}`);
+      if ((bR.border || {}).right) st.push(`border-right:${borde(bR.border.right)}`);
+      if ((bB.border || {}).bottom) st.push(`border-bottom:${borde(bB.border.bottom)}`);
+      const al = cell.alignment || {};
+      const v = valorVisible(ws, cell);
+      const hz = al.horizontal || (typeof v === 'number' ? 'right' : 'left');
+      st.push(`text-align:${hz === 'centerContinuous' ? 'center' : hz}`);
+      st.push(`vertical-align:${al.vertical === 'top' ? 'top' : al.vertical === 'middle' ? 'middle' : 'bottom'}`);
+      if (al.wrapText) st.push('white-space:normal'); 
+      tds += `<td${a ? ` rowspan="${a.rs}" colspan="${a.cs}"` : ''} style="${st.join(';')}">${escH(texto(v, cell.numFmt))}</td>`;
+    }
+    filas += `<tr style="height:${rowH[r - 1]}px">${tds}</tr>`;
+  }
+  // logo / imágenes dentro de A:I
+  let imgs = '';
+  const left = (col, off) => colW.slice(0, col).reduce((s, x) => s + x, 0) + (off || 0) / 9525;
+  const top = (row, off) => rowH.slice(0, row).reduce((s, x) => s + x, 0) + (off || 0) / 9525;
+  for (const im of (ws.getImages ? ws.getImages() : [])) {
+    try {
+      const tl = im.range.tl; if (tl.nativeCol >= COLS_IMPRESION) continue;
+      const img = wb.getImage(Number(im.imageId)); if (!img || !img.buffer) continue;
+      const u8 = img.buffer instanceof Uint8Array ? img.buffer : new Uint8Array(img.buffer);
+      let bin = ''; for (let i = 0; i < u8.length; i += 0x8000) bin += String.fromCharCode.apply(null, u8.subarray(i, i + 0x8000));
+      const x = left(tl.nativeCol, tl.nativeColOff), y = top(tl.nativeRow, tl.nativeRowOff);
+      let w, hh;
+      if (im.range.br) { w = left(im.range.br.nativeCol, im.range.br.nativeColOff) - x; hh = top(im.range.br.nativeRow, im.range.br.nativeRowOff) - y; }
+      else if (im.range.ext) { w = im.range.ext.width; hh = im.range.ext.height; }
+      imgs += `<img src="data:image/${img.extension || 'png'};base64,${btoa(bin)}" style="position:absolute;left:${x}px;top:${y}px;${w ? `width:${w}px;` : ''}${hh ? `height:${hh}px;` : ''}object-fit:contain">`;
+    } catch (e) { console.warn('imagen', e); }
+  }
+  const ancho = colW.reduce((s, x) => s + x, 0);
+  return { ancho, html: `<div class="xsheet" style="width:${ancho}px"><table class="xs"><colgroup>${colW.map(w => `<col style="width:${w}px">`).join('')}</colgroup><tbody>${filas}</tbody></table>${imgs}</div>` };
 }
