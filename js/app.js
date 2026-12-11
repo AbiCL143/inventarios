@@ -57,6 +57,7 @@ async function boot() {
   S.inv = inv; S.ex = ex; S.mach = mach; S.mov = mov;
   aplicarCampoExistencia();
   recomputeCatalogo();
+  if (mermaFuera()) setTimeout(() => refrescarMermaCiclicos().then(n => { if (n) render(); }).catch(console.error), 1500);
   Store.onStatus(renderSync);
   $('#syncPill').onclick = syncDialog;
   $('#themeBtn').onclick = cambiarTema; pintarTema(); pintarUsuario();
@@ -1135,7 +1136,19 @@ async function refrescarMermaCiclicos() {
     if (rows.length !== antes || cic.includeMerma !== incl || mermaRows.length !== (cic.mermaRows || []).length) upd.push({ ...cic, rows, includeMerma: incl, mermaRows });
   }
   if (upd.length) await Store.putMany('ciclicos', upd);
-  return upd.length;
+  // Cíclicos del plan ya terminados a los que se les quitó la merma sin sumarla: se agrega la merma
+  // del WMS (como físico y como WMS) y se vuelve a mandar el resultado al plan.
+  const term = [];
+  if (fuera) for (const cic of Store.all('ciclicos')) {
+    if (cic.estado !== 'terminado' || !cic.origenPlan || cic.tipo !== 'producto' || cic.mermaRows || !cic.skus?.length) continue;
+    if ((cic.rows || []).some(r => S.rules.isMerma(r.ubicacion))) continue;   // ya se contó la merma
+    const enRows = new Set((cic.rows || []).map(r => `${r.id_qr}|${r.ubicacion}|${r.lote}`));
+    const mermaRows = filtrarInventario(S.inv.rows, { tipo: 'producto', skus: cic.skus }, S.rules, true)
+      .filter(r => S.rules.isMerma(r.ubicacion) && !enRows.has(`${r.id_qr || ''}|${r.ubicacion || ''}|${r.lote || ''}`)).map(slimRow);
+    if (mermaRows.length) term.push({ ...cic, mermaRows });
+  }
+  if (term.length) { await Store.putMany('ciclicos', term); for (const c of term) await volcarAlPlan(c); }
+  return upd.length + term.length;
 }
 
 async function crearCiclicosDelDia(lista) {
@@ -1638,6 +1651,8 @@ function datosCiclico(cic) {
   const byI = new Map(caps.filter(c => !c.extra).map(c => [c.i, c]));
   const det = cic.rows.map(r => ({ ...r, fisico: byI.get(r.i)?.fisico ?? null, obs: byI.get(r.i)?.obs || '' }));
   caps.filter(c => c.extra).forEach(c => det.push({ id_qr: c.extra.id_qr || '', sku: c.extra.sku, descripcion: c.extra.descripcion, cantidad: null, lote: c.extra.lote, ubicacion: c.extra.ubicacion, fisico: c.fisico, obs: ('Encontrado, no estaba en sistema. ' + (c.obs || '')).trim(), extra: true }));
+  // Merma que no se va a contar: sale con su cantidad del WMS y el físico toma esa misma cantidad.
+  mermaDe(cic).forEach(r => det.push({ ...r, fisico: r.cantidad, obs: 'Merma: no se cuenta, se suma con lo del WMS', merma: true }));
   return det;
 }
 
@@ -1649,7 +1664,7 @@ function imprimirVarios(cics, enBlanco) {
   }
   const logo = S.aj.logo ? `<img src="${S.aj.logo}">` : '';
   $('#print').innerHTML = cics.map((cic, idx) => {
-    const det = datosCiclico(cic);
+    const det = datosCiclico(cic).filter(d => !(enBlanco && d.merma));
     const ciego = enBlanco;
     const porLote = new Map();
     det.forEach(d => { if (!d.lote) return; const x = porLote.get(d.lote) || { wms: 0, fis: 0 }; x.wms += num(d.cantidad); x.fis += num(d.fisico); porLote.set(d.lote, x); });
@@ -1713,7 +1728,7 @@ async function formatoBuf() {
 async function machoteXlsx(cic, { enBlanco = false } = {}) {
   const { generateCiclico } = await import('./excel.js');
   let det = datosCiclico(cic);
-  if (enBlanco) det = det.filter(d => !d.extra).map(d => ({ ...d, cantidad: null, fisico: null, obs: '' }));
+  if (enBlanco) det = det.filter(d => !d.extra && !d.merma).map(d => ({ ...d, cantidad: null, fisico: null, obs: '' }));
   const loteRows = (cic.lotes || []).map(x => [x.l, x.e]);
   const mermaRows = (cic.mermaLotes || []).map(x => [x.l, x.e]);
   return generateCiclico(await formatoBuf(), cic.titulo, det, loteRows, mermaRows, new Date(cic.fecha + 'T00:00:00'), cic.contador);
