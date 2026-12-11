@@ -151,6 +151,11 @@ function notaRealizado(c, fechaReal) {
 const nomCampo = () => (S.aj.campoExistencia === 'ok' ? 'Exist. OK' : 'Exist. almacén');
 // Con "Existencia en almacén" la merma sí se cuenta; con "Existencia OK" no.
 const cuentaMerma = () => (S.aj.campoExistencia || 'almacen') !== 'ok';
+// Con existencia en almacén se puede pedir que las tarimas de merma no salgan para contar:
+// no se capturan, pero suman al total con la cantidad del sistema.
+const mermaFuera = () => cuentaMerma() && !!S.aj.excluirMermaCaptura;
+const slimRow = (r, i) => ({ i, id_qr: r.id_qr || '', sku: r.sku || '', descripcion: r.descripcion || '', cantidad: r.cantidad === '' ? null : num(r.cantidad), lote: r.lote || '', ubicacion: r.ubicacion || '' });
+const mermaDe = (cic, sku) => (cic.mermaRows || []).filter(r => !sku || r.sku === sku);
 // Merma de los SKU: WMS (posiciones de merma) vs existencias (columna Rechazado).
 function resumenMerma(skus) {
   const set = new Set(skus || []);
@@ -1059,7 +1064,7 @@ async function guardarCiclicosConPlan(cics, refsForzadas = null) {
 // abiertos (los del plan del día) se ajustan a la regla nueva: se quitan (o se agregan) las tarimas de merma que no se han capturado.
 async function refrescarMermaCiclicos() {
   if (!S.inv?.rows || !S.rules) return 0;
-  const incl = cuentaMerma(), upd = [];
+  const incl = cuentaMerma() && !mermaFuera(), fuera = mermaFuera(), upd = [];
   for (const cic of Store.all('ciclicos')) {
     if (cic.estado !== 'abierto' || !cic.origenPlan || cic.tipo !== 'producto' || !cic.skus?.length) continue;
     const cap = new Set(capturasDe(cic.id).filter(c => !c.extra).map(c => c.i));
@@ -1074,7 +1079,10 @@ async function refrescarMermaCiclicos() {
         .map(r => ({ i: ++n, id_qr: r.id_qr || '', sku: r.sku || '', descripcion: r.descripcion || '', cantidad: r.cantidad === '' ? null : num(r.cantidad), lote: r.lote || '', ubicacion: r.ubicacion || '' }));
       rows = [...rows, ...nuevos];
     }
-    if (rows.length !== antes || cic.includeMerma !== incl) upd.push({ ...cic, rows, includeMerma: incl });
+    const enRows = new Set(rows.map(r => `${r.id_qr}|${r.ubicacion}|${r.lote}`));
+    const mermaRows = fuera ? filtrarInventario(S.inv.rows, { tipo: 'producto', skus: cic.skus }, S.rules, true)
+      .filter(r => S.rules.isMerma(r.ubicacion) && !enRows.has(`${r.id_qr || ''}|${r.ubicacion || ''}|${r.lote || ''}`)).map(slimRow) : [];
+    if (rows.length !== antes || cic.includeMerma !== incl || mermaRows.length !== (cic.mermaRows || []).length) upd.push({ ...cic, rows, includeMerma: incl, mermaRows });
   }
   if (upd.length) await Store.putMany('ciclicos', upd);
   return upd.length;
@@ -1091,9 +1099,12 @@ async function crearCiclicosDelDia(lista) {
   }
   const cics = [], refs = new Map(), sinInv = [];
   for (const c of pend) {
-    const rows = filtrarInventario(S.inv.rows, { tipo: 'producto', skus: [c.sku] }, S.rules, cuentaMerma());
-    if (!rows.length) { sinInv.push(c.sku); }
-    const cic = construirCiclico({ tipo: 'producto', criterio: { tipo: 'producto', skus: [c.sku] }, rows, skus: [c.sku], titulo: c.producto || c.sku, fecha: c.fecha, contador: '', ciego: false, includeMerma: cuentaMerma() });
+    const todas = filtrarInventario(S.inv.rows, { tipo: 'producto', skus: [c.sku] }, S.rules, cuentaMerma());
+    const fuera = mermaFuera();
+    const rows = fuera ? todas.filter(r => !S.rules.isMerma(r.ubicacion)) : todas;
+    if (!todas.length) { sinInv.push(c.sku); }
+    const cic = construirCiclico({ tipo: 'producto', criterio: { tipo: 'producto', skus: [c.sku] }, rows, skus: [c.sku], titulo: c.producto || c.sku, fecha: c.fecha, contador: '', ciego: false, includeMerma: cuentaMerma() && !fuera });
+    if (fuera) cic.mermaRows = todas.filter(r => S.rules.isMerma(r.ubicacion)).map(slimRow);
     cic.origenPlan = true;
     cics.push(cic); refs.set(cic.id, [c]);
   }
@@ -1233,6 +1244,7 @@ function analisisLotes(c) {
   if (cic) {
     rows = cic.rows.filter(r => r.sku === c.sku);
     rows.forEach(r => { const o = g(r.lote); o.wms += num(r.cantidad); o.enW = true; });
+    mermaDe(cic, c.sku).forEach(r => { const o = g(r.lote); o.wms += num(r.cantidad); o.enW = true; });
     const ex = (cic.exLotes || exLotesDe([c.sku]) || {})[c.sku] || {};
     hayEx = !!(cic.exLotes || S.ex);
     for (const l in ex) { if (!ex[l]) continue; const o = g(l); o.ex += ex[l]; o.enE = true; }
@@ -1250,6 +1262,7 @@ function analisisLotes(c) {
     const caps = capturasDe(cic.id);
     rows.forEach(r => { const cp = caps.find(x => x.i === r.i && !x.extra); if (cp && cp.fisico != null) { const o = g(r.lote); o.fis += num(cp.fisico); o.enF = true; } });
     caps.filter(x => x.extra && x.extra.sku === c.sku).forEach(x => { const o = g(x.extra.lote); o.fis += num(x.fisico); o.enF = true; });
+    mermaDe(cic, c.sku).forEach(r => { const o = g(r.lote); o.fis += num(r.cantidad); o.enF = true; });   // merma no contada: suma con lo del sistema
   }
   if (!m.size) return null;
   const lotes = [...m.values()].sort((a, b) => String(a.lote).localeCompare(String(b.lote)));
@@ -1301,7 +1314,7 @@ function leyendaMerma(cic) {
     const d = num(m.wms) - num(m.ex);
     estado = Math.abs(d) < 0.005 ? `<b class="ok-t">${IC('check')} Coinciden</b>` : `<b class="bad-t">No coinciden (dif. ${d > 0 ? '+' : ''}${h(fmt(d, 2))})</b>`;
   }
-  return `<div class="merma-leg"><span class="lbl">MERMA</span> WMS = <b>${f(m.wms)}</b> · Existencias = <b>${f(m.ex)}</b> ${estado ? '· ' + estado : ''}${cic.includeMerma ? '' : '<div class="hint" style="margin:2px 0 0">Este cíclico no incluye las posiciones de merma.</div>'}</div>`;
+  return `<div class="merma-leg"><span class="lbl">MERMA</span> WMS = <b>${f(m.wms)}</b> · Existencias = <b>${f(m.ex)}</b> ${estado ? '· ' + estado : ''}${cic.mermaRows?.length ? `<div class="hint" style="margin:2px 0 0">No vas a la merma: sus ${cic.mermaRows.length} tarima(s) (${h(fmt(cic.mermaRows.reduce((s, r) => s + num(r.cantidad), 0), 2))}) se suman al total con la cantidad del sistema.</div>` : cic.includeMerma ? '' : '<div class="hint" style="margin:2px 0 0">Este cíclico no incluye las posiciones de merma.</div>'}</div>`;
 }
 
 function capRowHtml(cic, row, cap) {
@@ -1493,8 +1506,9 @@ async function volcarAlPlan(cic) {
   for (const ref of cic.planRefs) {
     const c = Store.get('conteos', ref); if (!c) continue;
     const rows = cic.rows.filter(r => r.sku === c.sku);
-    const wms = rows.reduce((s, r) => s + num(r.cantidad), 0);
-    let fis = 0;
+    const merma = mermaDe(cic, c.sku).reduce((s, r) => s + num(r.cantidad), 0);
+    const wms = rows.reduce((s, r) => s + num(r.cantidad), 0) + merma;
+    let fis = merma;
     rows.forEach(r => { const cp = caps.find(x => x.i === r.i && !x.extra); fis += cp ? num(cp.fisico) : 0; });
     caps.filter(x => x.extra && x.extra.sku === c.sku).forEach(x => fis += num(x.fisico));
     const obs = caps.filter(x => x.obs && (x.extra ? x.extra.sku === c.sku : rows.some(r => r.i === x.i))).map(x => x.obs).join(' | ');
@@ -1708,6 +1722,8 @@ function viewArchivos(v) {
       <label class="chk"><input type="radio" name="aCampo" value="almacen" ${A.campoExistencia !== 'ok' ? 'checked' : ''}> Existencia en almacén</label>
       <label class="chk"><input type="radio" name="aCampo" value="ok" ${A.campoExistencia === 'ok' ? 'checked' : ''}> Existencia OK</label>
     </div>
+    <label class="chk" id="aExclMWrap" style="margin-top:10px${A.campoExistencia === 'ok' ? ';opacity:.5' : ''}"><input type="checkbox" id="aExclM" ${A.excluirMermaCaptura ? 'checked' : ''} ${A.campoExistencia === 'ok' ? 'disabled' : ''}> <b>Excluir merma en capturas</b></label>
+    <p class="hint" style="margin-top:4px">Solo con Existencia en almacén. Las tarimas de merma no salen para contar en los cíclicos del día, pero sí suman al total (con la cantidad del sistema) y arriba de la captura sigue la leyenda de merma WMS contra existencias.</p>
     <h3>Clasificación ABC</h3>
     <div class="tbl-wrap" style="max-height:none"><table class="t"><thead><tr><th>Clase</th><th>Corte % acumulado</th><th>Conteos por mes</th><th>Tolerancia</th></tr></thead><tbody>
       ${['A', 'B', 'C'].map(c => `<tr><td><span class="badge b-${c}">${c}</span></td><td><input class="n" type="number" step="0.01" data-abc="${c}.corte" value="${A.abc[c].corte}"></td><td><input class="n" type="number" data-abc="${c}.conteos" value="${A.abc[c].conteos}"></td><td><input class="n" type="number" step="0.001" data-abc="${c}.tolerancia" value="${A.abc[c].tolerancia}"></td></tr>`).join('')}
@@ -1734,6 +1750,7 @@ function viewArchivos(v) {
     S.mach = null; await Store.quitarFile('machote'); render(); toast('Se usará el formato base.');
   });
   $('#btnFormatear').onclick = () => formatearTodo();
+  $$('input[name=aCampo]', v).forEach(r => r.onchange = () => { const ok = $('input[name=aCampo]:checked').value === 'ok'; $('#aExclM').disabled = ok; $('#aExclMWrap').style.opacity = ok ? .5 : 1; });
   $('#btnIn') && ($('#btnIn').onclick = () => Store.signIn().catch(e => toast(e.message, 5000)));
   $('#btnOut') && ($('#btnOut').onclick = () => Store.signOut());
   $('#btnSaveAj').onclick = async () => {
@@ -1744,6 +1761,7 @@ function viewArchivos(v) {
     a.sabados = $('#aSab').checked;
     a.nombre = $('#aNombre').value.trim();
     a.campoExistencia = ($('input[name=aCampo]:checked') || {}).value || 'almacen';
+    a.excluirMermaCaptura = $('#aExclM').checked;
     a.festivos = $('#aFest').value.split(',').map(s => s.trim()).filter(s => /^\d{4}-\d{2}-\d{2}$/.test(s));
     a.contadores = $('#aCont').value.split(',').map(s => s.trim()).filter(Boolean);
     await Store.put('ajustes', a);
