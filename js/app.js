@@ -655,16 +655,41 @@ function importarPlan(mesSel) {
       res = await readPlanWorkbook(await readFileAsArrayBuffer(f));
     } catch (e) { console.error(e); return toast('No pude leer el plan: ' + e.message, 6000); }
     const porMes = {};
-    res.rows.forEach(r => porMes[r.fecha.slice(0, 7)] = (porMes[r.fecha.slice(0, 7)] || 0) + 1);
-    const mes = Object.keys(porMes).sort((a, b) => porMes[b] - porMes[a])[0];
-    const filas = res.rows.filter(r => r.fecha.slice(0, 7) === mes);
+    res.rows.forEach(r => { if (r.fecha) porMes[r.fecha.slice(0, 7)] = (porMes[r.fecha.slice(0, 7)] || 0) + 1; });
+    const mes = Object.keys(porMes).sort((a, b) => porMes[b] - porMes[a])[0] || mesSel || S.mes;
+    // Fechas escritas como texto mes/día (12/01/2026): si al voltearlas caen en el mes del plan, se voltean.
+    let volteadas = 0, porDiaN = 0;
+    res.rows.forEach(r => {
+      if (!r.fecha || r.fecha.slice(0, 7) === mes) return;
+      const m = /^(\d{1,2})[\/\-.](\d{1,2})[\/\-.](\d{2,4})/.exec(r.fechaTxt || '');
+      if (!m) return;
+      const alt = `${m[3].length === 2 ? '20' + m[3] : m[3]}-${m[1].padStart(2, '0')}-${m[2].padStart(2, '0')}`;
+      if (alt.slice(0, 7) === mes) { r.fecha = alt; volteadas++; }
+    });
+    // Renglones sin fecha (celda vacía o fórmula sin valor) o con fecha de un mes anterior (fechas
+    // escritas a mano que se quedaron de otro mes): se acomodan por su número de Día.
+    const habiles = diasHabiles(mes, { sabados: S.aj.sabados, festivos: S.aj.festivos });
+    const fechaDeDia = new Map(), votos = {};
+    res.rows.forEach(r => { if (r.fecha && r.fecha.slice(0, 7) === mes && r.dia > 0) { const k = r.dia + '|' + r.fecha; votos[k] = (votos[k] || 0) + 1; } });
+    Object.entries(votos).sort((a, b) => a[1] - b[1]).forEach(([k]) => { const [d, f] = k.split('|'); fechaDeDia.set(+d, f); });
+    res.rows.forEach(r => {
+      if (r.fecha && r.fecha.slice(0, 7) >= mes) return;
+      if (!(r.dia > 0)) return;
+      const f = fechaDeDia.get(r.dia) || habiles[r.dia - 1];
+      if (f) { r.fecha = f; porDiaN++; }
+    });
+    const filas = res.rows.filter(r => r.fecha && r.fecha.slice(0, 7) === mes);
+    const fuera = res.rows.length - filas.length;
     const skus = new Set(filas.map(r => r.sku));
     const hechos = filas.filter(r => r.fisico !== null).length;
     const previo = planDe(mes), previos = conteosDe(mes);
     const ok = await confirmar('Subir plan mensual', `<p>Archivo <b>${h(f.name)}</b>, hoja "${h(res.hoja)}".</p>
       <p><b>${filas.length}</b> conteos de <b>${skus.size}</b> SKU para <b>${nombreMes(mes)}</b>${hechos ? `, ${hechos} ya con conteo físico` : ''}.</p>
       ${previo ? `<div class="msg info">Ya hay un plan de ${nombreMes(mes)} con ${previos.length} conteos. Se actualiza con el archivo: <b>cada día queda con los conteos del archivo</b> y solo se conservan los que agregaste a mano. Lo de días pasados que ya tiene físico no se toca, y se conservan cíclicos, capturas y marcas de movimiento de los conteos que siguen en el plan.</div>` : ''}
-      ${Object.keys(porMes).length > 1 ? `<p class="hint">Se ignoran ${res.rows.length - filas.length} renglones de otros meses.</p>` : ''}`, 'Usar este plan');
+      ${porDiaN ? `<div class="msg warn">${porDiaN} renglón(es) no tenían fecha de ${nombreMes(mes)} (celda vacía, fórmula sin valor o fecha de otro mes) y se acomodaron por su número de <b>Día</b>.</div>` : ''}
+      ${volteadas ? `<p class="hint">${volteadas} fecha(s) escritas como mes/día se leyeron como día/mes.</p>` : ''}
+      ${fuera ? `<p class="hint">Se ignoran ${fuera} renglones de otros meses.</p>` : ''}
+      ${res.sinFecha?.length ? `<div class="msg warn">${res.sinFecha.length} renglón(es) con código pero sin fecha ni Día no se pudieron leer (por ejemplo fila ${res.sinFecha[0].fila}${res.sinFecha[0].valor ? `: "${h(res.sinFecha[0].valor)}"` : ''}).</div>` : ''}`, 'Usar este plan');
     if (!ok) return;
     const cat = new Map(S.catalogo.map(c => [c.sku, c]));
     const todos = [...new Set([...diasHabiles(mes, { sabados: S.aj.sabados, festivos: S.aj.festivos }), ...filas.map(r => r.fecha)])].sort();
@@ -1028,6 +1053,31 @@ async function guardarCiclicosConPlan(cics, refsForzadas = null) {
   }
   await Store.putMany('ciclicos', cics);
   if (updConteos.length) await Store.putMany('conteos', updConteos);
+}
+
+// Al cambiar los parámetros de merma o la existencia en Ajustes, los cíclicos por producto que siguen
+// abiertos (los del plan del día) se ajustan a la regla nueva: se quitan (o se agregan) las tarimas de merma que no se han capturado.
+async function refrescarMermaCiclicos() {
+  if (!S.inv?.rows || !S.rules) return 0;
+  const incl = cuentaMerma(), upd = [];
+  for (const cic of Store.all('ciclicos')) {
+    if (cic.estado !== 'abierto' || !cic.origenPlan || cic.tipo !== 'producto' || !cic.skus?.length) continue;
+    const cap = new Set(capturasDe(cic.id).filter(c => !c.extra).map(c => c.i));
+    let rows = cic.rows || [];
+    const antes = rows.length;
+    if (!incl) rows = rows.filter(r => cap.has(r.i) || !S.rules.isMerma(r.ubicacion));
+    else {
+      const ya = new Set(rows.map(r => `${r.id_qr}|${r.ubicacion}|${r.lote}`));
+      let n = rows.reduce((m, r) => Math.max(m, r.i), -1);
+      const nuevos = filtrarInventario(S.inv.rows, { tipo: 'producto', skus: cic.skus }, S.rules, true)
+        .filter(r => S.rules.isMerma(r.ubicacion) && !ya.has(`${r.id_qr || ''}|${r.ubicacion || ''}|${r.lote || ''}`))
+        .map(r => ({ i: ++n, id_qr: r.id_qr || '', sku: r.sku || '', descripcion: r.descripcion || '', cantidad: r.cantidad === '' ? null : num(r.cantidad), lote: r.lote || '', ubicacion: r.ubicacion || '' }));
+      rows = [...rows, ...nuevos];
+    }
+    if (rows.length !== antes || cic.includeMerma !== incl) upd.push({ ...cic, rows, includeMerma: incl });
+  }
+  if (upd.length) await Store.putMany('ciclicos', upd);
+  return upd.length;
 }
 
 async function crearCiclicosDelDia(lista) {
@@ -1698,6 +1748,8 @@ function viewArchivos(v) {
     a.contadores = $('#aCont').value.split(',').map(s => s.trim()).filter(Boolean);
     await Store.put('ajustes', a);
     loadAjustes(); aplicarCampoExistencia(); recomputeCatalogo(); pintarUsuario();
+    const nM = await refrescarMermaCiclicos();
+    if (nM) toast(`${nM} cíclico(s) abiertos se ajustaron a la regla de merma.`, 4500);
     toast('Ajustes guardados.');
   };
 }

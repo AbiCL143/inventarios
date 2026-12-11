@@ -154,7 +154,11 @@ export async function readPlanWorkbook(buffer) {
     if (typeof v === 'number') return serial(v);
     const s = String(v).trim();
     let m = /^(\d{4})-(\d{1,2})-(\d{1,2})/.exec(s); if (m) return `${m[1]}-${m[2].padStart(2, '0')}-${m[3].padStart(2, '0')}`;
-    m = /^(\d{1,2})[\/\-.](\d{1,2})[\/\-.](\d{2,4})$/.exec(s); if (m) { const y = m[3].length === 2 ? '20' + m[3] : m[3]; return `${y}-${m[2].padStart(2, '0')}-${m[1].padStart(2, '0')}`; }
+    m = /^(\d{1,2})[\/\-.](\d{1,2})[\/\-.](\d{2,4})/.exec(s); if (m) { const y = m[3].length === 2 ? '20' + m[3] : m[3]; return `${y}-${m[2].padStart(2, '0')}-${m[1].padStart(2, '0')}`; }
+    // "1-dic-2026", "01 dic 26", "martes, 1 de diciembre de 2026"
+    const t = normText(s);
+    m = /(\d{1,2})(?:\s*de)?[\s\-\/.]+([a-z]{3,})\.?(?:\s*de)?[\s\-\/.]+(\d{2,4})/.exec(t);
+    if (m) { const mi = MESES_ES.findIndex(x => m[2].startsWith(x)); if (mi >= 0) { const y = m[3].length === 2 ? '20' + m[3] : m[3]; return `${y}-${String(mi + 1).padStart(2, '0')}-${m[1].padStart(2, '0')}`; } }
     return null;
   };
   const numN = (v) => (v === null || v === undefined || v === '') ? null : (typeof v === 'number' ? v : (Number.isFinite(parseFloat(v)) ? parseFloat(v) : null));
@@ -164,22 +168,24 @@ export async function readPlanWorkbook(buffer) {
     return String(v).trim();
   };
   const get = (v, k) => C[k] === null ? null : v[C[k]];
-  const out = [];
+  const out = [], sinFecha = [];
   for (let i = hi + 1; i < rows.length; i++) {
     const v = rows[i]; if (!v) continue;
-    const sku = txt(get(v, 'sku')); const fecha = aFecha(get(v, 'fecha'));
-    if (!sku || !fecha) continue;
+    const sku = txt(get(v, 'sku')); const fecha = aFecha(get(v, 'fecha')); const diaN = numN(get(v, 'dia'));
+    // Sin fecha legible pero con número de Día: se acomoda después por su Día.
+    if (!sku || (!fecha && !(diaN > 0))) { if (sku) sinFecha.push({ fila: i + 1, valor: txt(get(v, 'fecha')) }); continue; }
     const clase = txt(get(v, 'clase')).toUpperCase();
     out.push({
-      dia: numN(get(v, 'dia')), fecha, sem: numN(get(v, 'sem')), sku, producto: txt(get(v, 'producto')),
+      dia: diaN, fecha, fechaTxt: txt(get(v, 'fecha')), sem: numN(get(v, 'sem')), sku, producto: txt(get(v, 'producto')),
       clase: ['A', 'B', 'C'].includes(clase) ? clase : '', base: numN(get(v, 'base')),
       wms: numN(get(v, 'wms')), fisico: numN(get(v, 'fisico')),
       causa: txt(get(v, 'causa'), true), responsable: txt(get(v, 'responsable'), true), obs: txt(get(v, 'obs'), true),
     });
   }
   if (!out.length) throw new Error(`La hoja "${hoja}" no tiene renglones con fecha y código.`);
-  return { hoja, rows: out };
+  return { hoja, rows: out, sinFecha };
 }
+const MESES_ES = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'];
 
 // Lee el plan del día de cargas y descargas (DESTINO, CANTIDAD, SKU, PRODUCTO).
 export async function readMovimientosWorkbook(buffer) {
