@@ -59,6 +59,7 @@ async function boot() {
   $('#syncPill').onclick = syncDialog;
   $('#themeBtn').onclick = cambiarTema; pintarTema(); pintarUsuario();
   window.addEventListener('temachange', pintarTema);
+  window.addEventListener('message', (e) => { if (e.origin === location.origin && e.data?.tipo === 'abrirSync') syncDialog(); });
   window.addEventListener('storage', (e) => { if (e.key === 'tema' && e.newValue) { document.documentElement.dataset.theme = e.newValue; pintarTema(); } });
   let pending = null;
   Store.on(({ col, ids, remote }) => {
@@ -201,6 +202,8 @@ function renderSync(st) {
     else if (st.pending) { txt.textContent = `Subiendo ${st.pending}…`; pill.classList.add('warn'); }
     else { txt.textContent = 'Sincronizado'; pill.classList.add('ok'); }
   }
+  // avisa al panel para mostrar el estado en su barra superior
+  try { if (window.parent !== window) window.parent.postMessage({ tipo: 'sync', texto: txt.textContent, estado: ['ok', 'warn', 'err'].find(c => pill.classList.contains(c)) || '' }, location.origin); } catch (e) {}
 }
 function syncDialog() {
   const st = Store.status();
@@ -239,13 +242,14 @@ function viewPlan(v) {
   const mes = S.mes;
   const plan = planDe(mes);
   const conteos = conteosDe(mes);
-  let html = `<div class="row" style="margin-bottom:12px">
-      <label class="field">Mes del plan<input type="month" id="mesSel" value="${mes}"></label>
-      <div class="grow"></div>
-      ${plan ? `<button class="btn only-pc" id="btnImpPlan2">${IC('upload')} Subir plan (Excel)</button>
-      <button class="btn only-pc" id="btnExport">${IC('download')} Exportar plan a Excel</button>
-      <button class="btn only-pc" id="btnRegen">${IC('refresh')} Re-generar pendientes</button>` : ''}
-    </div>`;
+  let html = `<div class="page-head">
+      <div class="grow"><h2>Plan del mes</h2><p>Conteos cíclicos programados por clase ABC, con avance diario y exactitud.</p></div>
+      ${plan ? `<div class="ph-actions only-pc">
+        <button class="btn" id="btnImpPlan2">${IC('upload')} Subir plan</button>
+        <button class="btn" id="btnExport">${IC('download')} Exportar</button>
+        <button class="btn" id="btnRegen" title="Re-generar los conteos pendientes">${IC('refresh')} Re-generar</button></div>` : ''}
+    </div>
+    ${plan ? '' : `<div class="row" style="margin-bottom:12px"><label class="field">Mes del plan<input type="month" id="mesSel" value="${mes}"></label></div>`}`;
 
   if (!plan) {
     v.innerHTML = html + planVacio(mes);
@@ -271,48 +275,93 @@ function viewPlan(v) {
 
   // ---- KPIs ----
   const k = kpis(conteos, S.aj.abc);
-  html += `<div class="tiles">
-    <div class="tile"><div class="k">Programados</div><div class="v">${k.prog}</div><div class="s">${(plan.catalogo || []).length} SKU</div></div>
-    <div class="tile"><div class="k">Ejecutados</div><div class="v">${k.ejec}</div><div class="s">${pct(k.cumpl)} cumplimiento</div></div>
-    <div class="tile"><div class="k">ERI registro</div><div class="v">${pct(k.eriReg)}</div><div class="s">meta ≥ 98%</div></div>
-    <div class="tile"><div class="k">ERI pieza</div><div class="v">${pct(k.eriPza)}</div><div class="s">meta ≥ 99.5%</div></div>
-    <div class="tile"><div class="k">Fuera de tol.</div><div class="v" style="color:var(--red)">${k.fuera}</div><div class="s">requieren reconteo</div></div>
-    <div class="tile"><div class="k">Vencidos</div><div class="v" style="color:var(--amber)">${k.vencidos}</div><div class="s">sin contar</div></div>
+  const barra = (n, meta) => `<div class="kbar"><i style="width:${Math.max(0, Math.min(100, (n || 0) * 100))}%"></i>${meta ? `<b style="left:${meta * 100}%"></b>` : ''}</div>`;
+  html += `<div class="kcards">
+    <div class="kcard"><span class="kic">${IC('box')}</span><div class="kb"><div class="k">Programados</div><div class="v">${k.prog}</div><div class="s">${(plan.catalogo || []).length} SKU en el plan</div></div></div>
+    <div class="kcard ok"><span class="kic">${IC('done')}</span><div class="kb"><div class="k">Cumplimiento</div><div class="v">${pct(k.cumpl)}</div><div class="s">${k.ejec} ejecutados · meta ≥ 98%</div>${barra(k.cumpl, .98)}</div></div>
+    <div class="kcard nt"><span class="kic">${IC('target')}</span><div class="kb"><div class="k">Exactitud (ERI pieza)</div><div class="v">${pct(k.eriPza)}</div><div class="s">ERI registro ${pct(k.eriReg)} · meta ≥ 99.5%</div>${barra(k.eriPza, .995)}</div></div>
+    <div class="kcard bad"><span class="kic">${IC('alertc')}</span><div class="kb"><div class="k">Pendientes</div><div class="v">${k.vencidos + k.fuera}</div><div class="s">${k.vencidos} vencidos · ${k.fuera} fuera de tolerancia</div></div></div>
   </div>`;
 
-  // ---- buscador por producto / SKU ----
-  html += `<div class="card plan-bus"><div class="row" style="align-items:center;gap:8px">${IC('search')}
-      <input type="search" id="planBus" class="grow" placeholder="Buscar producto o SKU para ver todos los días que le tocó cíclico" value="${h(S.planBus || '')}" style="min-width:0"></div>
-      <div id="busRes"></div></div>`;
-
-  // ---- días ----
+  // ---- calendario del mes ----
   const byDay = new Map();
   conteos.forEach(c => { if (!byDay.has(c.fecha)) byDay.set(c.fecha, []); byDay.get(c.fecha).push(c); });
   const fechas = [...byDay.keys()].sort();
   if (!S.dia || !byDay.has(S.dia)) S.dia = fechas.find(f => f >= today()) || fechas[fechas.length - 1];
-  html += `<div class="days" id="days">${fechas.map(f => {
-    const l = byDay.get(f), done = l.filter(c => c.fisico !== null && c.fisico !== undefined && c.fisico !== '').length;
-    return `<div class="day ${f === S.dia ? 'on' : ''} ${f === today() ? 'hoy' : ''}" data-f="${f}"><div class="d1">${f === today() ? 'HOY' : fechaCorta(f)}</div><div class="d2">${l.length} SKU</div><div class="bar"><i style="width:${Math.round(done / l.length * 100)}%"></i></div></div>`;
-  }).join('')}</div>`;
+  const hecho = (c) => !vacio(c.fisico) || c.noRealizable;
+  const estadoDia = (f) => { const l = byDay.get(f) || [], d = l.filter(hecho).length;
+    if (l.length && d === l.length) return 'done'; if (f === today()) return 'hoy'; if (f < today()) return 'late'; return 'pend'; };
+  const DOWL = ['Dom', 'Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb'];
+  const iDia = fechas.indexOf(S.dia);
+  html += `<div class="card cal">
+    <div class="cal-head">
+      <label class="mes-pick">${IC('calendar')}<b>${nombreMes(mes).replace(/^./, x => x.toUpperCase())}</b>${IC('down')}<input type="month" id="mesSel" value="${mes}" aria-label="Mes del plan"></label>
+      <div class="grow"></div>
+      <div class="cal-legend only-pc"><span><i class="d-done"></i>Completado</span><span><i class="d-hoy"></i>Hoy</span><span><i class="d-late"></i>Vencido</span><span><i class="d-pend"></i>Pendiente</span></div>
+      <button class="btn ghost icon" id="diaPrev" title="Día anterior" ${iDia <= 0 ? 'disabled' : ''}>${IC('left')}</button>
+      <button class="btn" id="diaHoy" ${byDay.has(today()) ? '' : 'disabled'}>Hoy</button>
+      <button class="btn ghost icon" id="diaNext" title="Día siguiente" ${iDia >= fechas.length - 1 ? 'disabled' : ''}>${IC('right')}</button>
+    </div>
+    <div class="days" id="days">${fechas.map(f => {
+      const l = byDay.get(f), d = l.filter(hecho).length, dt = new Date(f + 'T12:00:00');
+      return `<button class="day ${f === S.dia ? 'on' : ''} ${f === today() ? 'hoy' : ''}" data-f="${f}" title="${d} de ${l.length} contados"><span class="dw">${DOWL[dt.getDay()]}</span><span class="dn">${String(dt.getDate()).padStart(2, '0')}</span><span class="dd d-${estadoDia(f)}"></span><span class="dc">${d}/${l.length}</span></button>`;
+    }).join('')}</div>
+  </div>`;
 
-  // ---- detalle del día ----
+  // ---- buscador por producto / SKU (todos los días) ----
+  html += `<div class="card plan-bus"><div class="srch">${IC('search')}<input type="search" id="planBus" placeholder="Buscar producto o SKU en todo el plan" value="${h(S.planBus || '')}"></div><div id="busRes"></div></div>`;
+
+  // ---- conteo del día ----
   const lista = byDay.get(S.dia) || [];
   const causas = S.aj.causas, resp = S.aj.responsables;
-  html += `<div class="card"><div class="row" style="align-items:center">
-      <h2 class="grow">${S.dia ? fechaLarga(S.dia) : ''} · ${lista.length} conteo(s)</h2>
-      <button class="btn" id="btnAddDia">${IC('plus')} Agregar productos al día</button>
-      <button class="btn" id="btnCiegoDia">${IC('printer')} Hoja de conteo ciego</button>
-      <button class="btn pri" id="btnCicDia">${IC('plus')} Crear cíclicos del día</button>
+  const hechosDia = lista.filter(hecho).length;
+  const est = estadoDia(S.dia);
+  const chip = est === 'done' ? `<span class="dchip ok">${IC('done')} Completado</span>`
+    : hechosDia ? `<span class="dchip run">${IC('loader')} En proceso · ${hechosDia}/${lista.length}</span>`
+    : est === 'late' ? `<span class="dchip bad">${IC('alertc')} Vencido</span>` : `<span class="dchip">${IC('clock')} Pendiente</span>`;
+  const clases = [...new Set(lista.map(c => c.clase))].sort();
+  const estatusDia = [...new Set(lista.map(c => evaluar(conAuto(c), S.aj.abc).estatus))].sort();
+  const dl = S.dia ? new Date(S.dia + 'T12:00:00').toLocaleDateString('es-MX', { weekday: 'long', day: 'numeric', month: 'long' }) : '';
+  html += `<div class="card dia">
+    <div class="dia-head">
+      <div class="grow"><h2>Conteo del día ${chip}</h2><p>${h(dl.replace(/^./, x => x.toUpperCase()))} · ${lista.length} producto(s) programado(s)</p></div>
+      <div class="dia-actions">
+        <button class="btn pri" id="btnCicDia">${IC('plus')} Crear cíclicos</button>
+        <button class="btn" id="btnCiegoDia">${IC('printer')} Conteo ciego</button>
+        <button class="btn" id="btnAddDia">${IC('list')} Agregar productos</button>
+      </div>
     </div>
     ${lista.some(c => c.noRealizable) ? `<div class="msg warn row" style="align-items:center"><span class="grow">${lista.filter(c => c.noRealizable).length} producto(s) de este día no se pueden contar porque están en movimiento (cargas y descargas).</span><button class="btn xs" id="btnQuitMov">Quitar marcas</button></div>` : ''}
-    <p class="hint">Exist. WMS y ${nomCampo()} se llenan solos con los archivos cargados. El físico se llena al terminar la captura en el celular (o con el lápiz si contaste a mano).</p>
+    <div class="dia-tools">
+      <div class="srch grow">${IC('search')}<input type="search" id="diaQ" placeholder="Buscar SKU o producto…" value="${h(S.diaQ || '')}"></div>
+      <select id="diaClase" aria-label="Clase"><option value="">Todas las clases</option>${clases.map(x => `<option ${S.diaClase === x ? 'selected' : ''} value="${h(x)}">Clase ${h(x)}</option>`).join('')}</select>
+      <select id="diaSt" aria-label="Estatus"><option value="">Todos los estatus</option>${estatusDia.map(x => `<option ${S.diaSt === x ? 'selected' : ''}>${h(x)}</option>`).join('')}</select>
+    </div>
     <div class="tbl-wrap"><table class="t plan"><thead><tr><th>Código</th><th>Producto</th><th>Clase</th><th>Exist. WMS</th><th>${nomCampo()}</th><th>Físico</th><th>Dif.</th><th>% Exact.</th><th>Estatus</th><th class="only-pc">Causa raíz</th><th class="only-pc">Responsable</th><th class="only-pc">Observaciones</th><th class="only-pc">Coincidencia por lote</th><th>Cíclico</th></tr></thead><tbody>
     ${lista.map(c => planRowHtml(c, causas, resp)).join('')}
-    </tbody></table></div></div>`;
+    </tbody></table><div class="empty-f" id="diaVacio" hidden>${IC('search')} Ningún producto coincide con los filtros.</div></div>
+    <div class="dia-foot">
+      <span class="hint">${IC('info')} Exist. WMS y ${nomCampo()} se llenan solos con los archivos cargados; el físico, al terminar la captura (o con el lápiz).</span>
+      <div class="grow"></div>
+      <div class="pager" id="pager"></div>
+      <select id="diaN" aria-label="Filas por página">${[10, 25, 50, 0].map(n => `<option value="${n}" ${(S.diaN ?? 25) === n ? 'selected' : ''}>Mostrar: ${n || 'Todos'}</option>`).join('')}</select>
+    </div>
+  </div>`;
 
   v.innerHTML = html;
   $('#mesSel').onchange = (e) => { S.mes = e.target.value; S.dia = null; render(); };
-  $$('#days .day').forEach(d => d.onclick = () => { S.dia = d.dataset.f; render(); });
+  const irDia = (f) => { if (!f) return; S.dia = f; S.diaPag = 0; render(); };
+  $$('#days .day').forEach(d => d.onclick = () => irDia(d.dataset.f));
+  $('#diaPrev').onclick = () => irDia(fechas[iDia - 1]);
+  $('#diaNext').onclick = () => irDia(fechas[iDia + 1]);
+  $('#diaHoy').onclick = () => irDia(today());
+  requestAnimationFrame(() => $('#days .day.on')?.scrollIntoView({ block: 'nearest', inline: 'center' }));
+  let tq = null;
+  $('#diaQ').oninput = (e) => { clearTimeout(tq); tq = setTimeout(() => { S.diaQ = e.target.value; S.diaPag = 0; filtrarDia(); }, 150); };
+  $('#diaClase').onchange = (e) => { S.diaClase = e.target.value; S.diaPag = 0; filtrarDia(); };
+  $('#diaSt').onchange = (e) => { S.diaSt = e.target.value; S.diaPag = 0; filtrarDia(); };
+  $('#diaN').onchange = (e) => { S.diaN = Number(e.target.value); S.diaPag = 0; filtrarDia(); };
+  filtrarDia();
   let tb = null;
   $('#planBus').oninput = (e) => { clearTimeout(tb); tb = setTimeout(() => { S.planBus = e.target.value; pintarBusqueda(); }, 200); };
   pintarBusqueda();
@@ -326,6 +375,26 @@ function viewPlan(v) {
   $('#btnAddDia').onclick = () => agregarAlDia(mes, S.dia);
   $('#btnQuitMov') && ($('#btnQuitMov').onclick = () => quitarMovimientos(lista));
   bindPlanTable(v);
+}
+
+// Filtros y páginas de la tabla del día (sin volver a dibujar: solo oculta filas).
+function filtrarDia() {
+  const rows = $$('table.plan tbody tr[data-id]'); if (!rows.length && !$('#pager')) return;
+  const q = normText(S.diaQ || ''), cl = S.diaClase || '', st = S.diaSt || '';
+  const ok = rows.filter(tr => (!q || tr.dataset.q.includes(q)) && (!cl || tr.dataset.clase === cl) && (!st || tr.dataset.st === st));
+  const n = S.diaN ?? 25, pags = n ? Math.max(1, Math.ceil(ok.length / n)) : 1;
+  S.diaPag = Math.min(S.diaPag || 0, pags - 1);
+  const vis = new Set(n ? ok.slice(S.diaPag * n, S.diaPag * n + n) : ok);
+  rows.forEach(tr => { tr.hidden = !vis.has(tr); });
+  const vacioEl = $('#diaVacio'); if (vacioEl) vacioEl.hidden = ok.length > 0 || !rows.length;
+  const pg = $('#pager'); if (!pg) return;
+  if (pags <= 1) { pg.innerHTML = ok.length ? `<span class="hint">${ok.length} de ${rows.length}</span>` : ''; return; }
+  const nums = []; for (let i = 0; i < pags; i++) if (i < 2 || i >= pags - 2 || Math.abs(i - S.diaPag) <= 1) nums.push(i);
+  let prev = -1, out = `<button class="pg" data-p="${S.diaPag - 1}" ${S.diaPag === 0 ? 'disabled' : ''} aria-label="Anterior">${IC('left')}</button>`;
+  nums.forEach(i => { if (i - prev > 1) out += '<span class="pg-gap">…</span>'; out += `<button class="pg ${i === S.diaPag ? 'on' : ''}" data-p="${i}">${i + 1}</button>`; prev = i; });
+  out += `<button class="pg" data-p="${S.diaPag + 1}" ${S.diaPag >= pags - 1 ? 'disabled' : ''} aria-label="Siguiente">${IC('right')}</button>`;
+  pg.innerHTML = out;
+  $$('.pg[data-p]', pg).forEach(b => b.onclick = () => { S.diaPag = Number(b.dataset.p); filtrarDia(); });
 }
 
 // Muestra, para cada SKU que coincide, todos sus conteos (todos los meses).
@@ -357,7 +426,7 @@ function planRowHtml(c0, causas, resp) {
   const opt = (arr0, sel) => { const arr = sel && !arr0.includes(sel) ? [...arr0, sel] : arr0; return `<option value=""></option>` + arr.map(x => `<option ${x === sel ? 'selected' : ''}>${h(x)}</option>`).join(''); };
   const auto = (v, a, t) => vacio(v) ? '<span class="muted">—</span>' : `${h(fmt(v, 2))}${a ? `<span class="auto" title="${t}">auto</span>` : ''}`;
   const tieneFis = !vacio(c.fisico);
-  return `<tr data-id="${h(c.id)}">
+  return `<tr data-id="${h(c.id)}" data-clase="${h(c.clase)}" data-st="${h(e.estatus)}" data-q="${h(normText(c.sku + ' ' + (c.producto || '')))}">
     <td>${h(c.sku)}${c.origen === 'nuevo' ? ' <span class="badge b-nuevo">nuevo</span>' : ''}</td><td>${h(c.producto)}</td>
     <td><span class="badge b-${c.clase}">${c.clase}</span></td>
     <td class="num">${auto(c.wms, c._autoW, cuentaMerma() ? 'Del inventario WMS cargado (incluye merma, sin restos)' : 'Del inventario WMS cargado (sin merma ni restos)')}</td>
