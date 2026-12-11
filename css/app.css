@@ -614,3 +614,5 @@ table.t tr[hidden]{display:none}
 .cap-row.diff .cap-sum .cnt,.cap-row.diff .cap-sum .dif{color:var(--amber)}
 .cap-act{gap:8px}
 @media (max-width:400px){.ck{width:54px;height:52px}.ck .ic{width:26px;height:26px}}
+.card.danger-zone{border-color:color-mix(in srgb,var(--red) 35%,var(--line))}
+.card.danger-zone h2{color:var(--red);display:flex;align-items:center;gap:8px}
