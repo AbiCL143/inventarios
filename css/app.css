@@ -600,3 +600,8 @@ table.t tr[hidden]{display:none}
   .cal-head .btn{min-height:34px}
   .cal-head .btn.icon{width:34px}
 }
+/* impresión con el formato subido (solo columnas A a I del Excel) */
+#print .xsheet{position:relative}
+#print table.xs{border-collapse:collapse;table-layout:fixed;width:auto;font-family:Calibri,Carlito,"Segoe UI",Arial,sans-serif;font-size:11pt;color:#000}
+#print table.xs td{border:none;padding:0 3px;font-size:11pt;white-space:nowrap;overflow:hidden;text-overflow:clip;line-height:1.15;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+#print table.xs tr{page-break-inside:avoid}
