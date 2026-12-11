@@ -7,12 +7,31 @@
   "background_color": "#0A0D14",
   "theme_color": "#0A0D14",
   "icons": [
-    { "src": "img/icono.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" },
-    { "src": "img/icono-192.png", "sizes": "192x192", "type": "image/png" },
-    { "src": "img/icono-512.png", "sizes": "512x512", "type": "image/png" }
+    {
+      "src": "img/icono.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    },
+    {
+      "src": "img/icono-192.png",
+      "sizes": "192x192",
+      "type": "image/png"
+    },
+    {
+      "src": "img/icono-512.png",
+      "sizes": "512x512",
+      "type": "image/png"
+    }
   ],
   "shortcuts": [
-    { "name": "Capturar cíclico", "url": "./ciclicos.html#captura" },
-    { "name": "Plan del mes", "url": "./ciclicos.html#plan" }
+    {
+      "name": "Capturar cíclico",
+      "url": "./index.html#ciclicos|captura"
+    },
+    {
+      "name": "Plan del mes",
+      "url": "./index.html#ciclicos|plan"
+    }
   ]
 }

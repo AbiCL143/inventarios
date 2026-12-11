@@ -7,133 +7,153 @@
 <title>Sistema de Inventarios</title>
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="img/icono.svg">
-<script>try{document.documentElement.dataset.theme=localStorage.getItem('tema')||(matchMedia('(prefers-color-scheme: dark)').matches?'oscuro':'claro')}catch(e){}</script>
-<style>
-  :root{--bg:#0A0D14;--panel:#0E131D;--card:#111621;--line:#222A38;--ink:#E9EDF4;--soft:#97A1B2;--faint:#6B7486;--hov:#171D2A;--gold:#E3B14B;--gold-d:#B9822A;--gold-l:#2A2212;--sh:0 0 0 1px rgba(255,255,255,.02)}
-  :root[data-theme=claro]{--bg:#F4F5F7;--panel:#FFFFFF;--card:#FFFFFF;--line:#E3E6EB;--ink:#0F1726;--soft:#5B6474;--faint:#8A93A3;--hov:#F4F5F7;--gold-l:#FBF3E2;--sh:0 1px 2px rgba(16,24,40,.04),0 1px 3px rgba(16,24,40,.06)}
-  *{box-sizing:border-box} html,body{height:100%;margin:0}
-  body{font-family:Inter,"Segoe UI Variable","Segoe UI",system-ui,-apple-system,Roboto,Arial,sans-serif;background:var(--bg);color:var(--ink);display:flex;min-height:100vh;-webkit-font-smoothing:antialiased;font-size:14.5px}
-  .ic{width:16px;height:16px;vertical-align:-3px;flex-shrink:0}
-  .sidebar{width:272px;flex-shrink:0;background:var(--panel);border-right:1px solid var(--line);display:flex;flex-direction:column;padding:18px 14px;position:sticky;top:0;height:100vh;overflow-y:auto}
-  .brand{display:flex;align-items:center;gap:12px;padding:2px 8px 18px;border-bottom:1px solid var(--line);margin-bottom:14px;min-height:62px;color:var(--ink)}
-  .brand svg{height:40px;width:auto;flex-shrink:0}
-  .brand img{max-height:42px;max-width:140px;object-fit:contain;border-radius:8px}
-  .brand .t1{font-weight:700;font-size:15.5px;letter-spacing:-.01em}.brand .t2{font-size:11.5px;color:var(--faint);letter-spacing:.02em}
-  .nav-label{font-size:10.5px;font-weight:700;text-transform:uppercase;letter-spacing:.12em;color:var(--faint);margin:10px 10px 8px}
-  .nav-item{display:flex;gap:12px;align-items:flex-start;padding:10px 12px;border-radius:12px;cursor:pointer;border:1px solid transparent;margin-bottom:4px;text-decoration:none;color:inherit;position:relative;transition:background .15s,border-color .15s}
-  .nav-item:hover{background:var(--hov)}
-  .nav-item.active{background:var(--gold-l);border-color:color-mix(in srgb,var(--gold) 35%,transparent)}
-  .nav-item.active::before{content:"";position:absolute;left:-14px;top:10px;bottom:10px;width:3px;border-radius:0 3px 3px 0;background:var(--gold)}
-  .nav-icon{width:32px;height:32px;border-radius:9px;display:flex;align-items:center;justify-content:center;background:var(--hov);border:1px solid var(--line);color:var(--soft);flex-shrink:0}
-  .nav-item.active .nav-icon{background:linear-gradient(180deg,#EDC163,#D9A23A);border-color:#C9922C;color:#1E1606}
-  .nav-icon .ic{width:16px;height:16px;vertical-align:0}
-  .n1{font-weight:600;font-size:13.5px}.n2{font-size:12px;color:var(--soft);margin-top:2px;line-height:1.35}
-  .foot{margin-top:auto;font-size:11.5px;color:var(--faint);padding:12px 10px 0;border-top:1px solid var(--line);line-height:1.5}
-  main{flex:1;display:flex;flex-direction:column;min-width:0}
-  .topbar{display:flex;align-items:center;gap:8px;padding:10px 18px;border-bottom:1px solid var(--line);background:var(--panel);min-height:56px}
-  .crumbs{flex:1;color:var(--soft);font-size:13px}.crumbs b{color:var(--ink);font-weight:600}
-  .btn{display:inline-flex;align-items:center;gap:6px;background:var(--card);border:1px solid var(--line);color:var(--ink);padding:7px 12px;border-radius:10px;cursor:pointer;font-size:13px;font-weight:600;font-family:inherit;transition:background .15s,border-color .15s}
-  .btn:hover{background:var(--hov);border-color:color-mix(in srgb,var(--gold) 50%,var(--line))}
-  #themeBtn{width:36px;height:36px;padding:0;justify-content:center}
-  .user{font-size:13px;font-weight:600;white-space:nowrap;display:inline-flex;gap:6px;align-items:center;padding:6px 11px;border-radius:99px;background:var(--hov);border:1px solid var(--line)}
-  .user:empty{display:none}
-  .user .ic{color:var(--gold)}
-  .stage{flex:1;position:relative}
-  .frame{position:absolute;inset:0;display:none}.frame.active{display:block}
-  .frame iframe{width:100%;height:100%;border:0;background:var(--bg)}
-  .home{padding:36px 40px;overflow:auto;position:absolute;inset:0}
-  .hero{display:flex;align-items:center;gap:22px;padding:26px 28px;border-radius:18px;border:1px solid var(--line);background:radial-gradient(120% 140% at 0% 0%,color-mix(in srgb,var(--gold) 14%,transparent),transparent 55%),var(--card);box-shadow:var(--sh);margin-bottom:22px;color:var(--ink)}
-  .hero svg{height:64px;width:auto;flex-shrink:0}
-  .home h1{margin:0 0 6px;font-size:24px;letter-spacing:-.02em}.home p{color:var(--soft);max-width:720px;line-height:1.55;margin:0}
-  .sec{font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.12em;color:var(--faint);margin:6px 2px 12px}
-  .cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:14px}
-  .card{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:18px;cursor:pointer;text-decoration:none;color:inherit;display:block;box-shadow:var(--sh);transition:border-color .15s,transform .12s}
-  .card:hover{border-color:var(--gold);transform:translateY(-2px)}
-  .card .nav-icon{width:38px;height:38px;border-radius:11px;background:var(--gold-l);border-color:color-mix(in srgb,var(--gold) 35%,transparent);color:var(--gold-d)}
-  :root:not([data-theme=claro]) .card .nav-icon{color:var(--gold)}
-  .card .nav-icon .ic{width:19px;height:19px}
-  .card h3{margin:14px 0 6px;font-size:15.5px;letter-spacing:-.01em}.card p{font-size:13px;margin:0;color:var(--soft);line-height:1.45}
-  .card .go{display:inline-flex;align-items:center;gap:6px;margin-top:14px;font-size:12.5px;font-weight:600;color:var(--gold-d)}
-  :root:not([data-theme=claro]) .card .go{color:var(--gold)}
-  .menu-btn{display:none!important}
-  @media (max-width:760px){
-    body{display:block}
-    .sidebar{position:fixed;z-index:50;left:-290px;transition:left .2s;height:100%}
-    .sidebar.open{left:0;box-shadow:0 0 0 100vmax rgba(0,0,0,.5)}
-    .menu-btn{display:inline-flex!important}
-    main{min-height:100vh}
-    .home{position:static;padding:18px}
-    .hero{flex-direction:column;align-items:flex-start;padding:20px}
-    .topbar .opt{display:none}
-  }
-</style>
+<script>try{document.documentElement.dataset.theme=localStorage.getItem('tema')||(matchMedia('(prefers-color-scheme: dark)').matches?'oscuro':'claro');if(localStorage.getItem('menuCompacto')==='1')document.documentElement.classList.add('compact')}catch(e){}</script>
+<link rel="stylesheet" href="css/panel.css">
 </head>
 <body>
-<aside class="sidebar" id="sb">
-  <div class="brand"><span id="logo"></span><div><div class="t1">Inventarios</div><div class="t2">Panel unificado</div></div></div>
-  <div class="nav-label">Herramientas</div>
-  <a class="nav-item active" data-t="home"><div class="nav-icon" data-ic="home"></div><div><div class="n1">Inicio</div><div class="n2">Vista general</div></div></a>
-  <div id="nav"></div>
-  <div class="foot">Todo corre en tu navegador.<br>Los archivos no se suben a internet.</div>
-</aside>
-<main>
-  <div class="topbar">
-    <button class="btn menu-btn" id="menuBtn" aria-label="Menú" data-ic="menu"></button>
-    <div class="crumbs">Inventarios / <b id="crumb">Inicio</b></div>
-    <span class="user" id="userName"></span>
-    <button class="btn" id="themeBtn" title="Tema"></button>
-    <button class="btn opt" id="reloadBtn" title="Recargar la herramienta"><span data-ic="refresh"></span> Recargar</button>
-    <button class="btn opt" id="newTabBtn" title="Abrir en pestaña nueva"><span data-ic="external"></span> Nueva pestaña</button>
+<div class="splash" id="splash"><span class="mk" id="splashMk"></span><div class="bar"><i></i></div></div>
+
+<!-- Acceso: una sola sesión para todas las herramientas -->
+<section class="gate" id="gate" aria-label="Iniciar sesión">
+  <div class="side">
+    <span class="mk"></span>
+    <div>
+      <h2>Control de inventarios, <em>simple y en un solo lugar.</em></h2>
+      <p>Plan mensual, cíclicos con captura desde el celular y conciliaciones de WMS, existencias y merma.</p>
+      <div class="feats">
+        <div class="feat"><i data-ic="calendar"></i>Plan ABC y conteos del día</div>
+        <div class="feat"><i data-ic="phone"></i>Captura con escaneo de QR</div>
+        <div class="feat"><i data-ic="shield"></i>Solo cuentas autorizadas</div>
+      </div>
+    </div>
+    <small>Los archivos de Excel se procesan en tu navegador.</small>
+    <span class="bigmark"></span>
   </div>
-  <div class="stage" id="stage">
-    <div class="frame active home" id="f-home">
-      <div class="hero"><span id="heroMark"></span><div><h1>Sistema de Inventarios</h1>
-      <p>Tus herramientas en un solo lugar: plan mensual, cíclicos con captura desde el celular y los análisis de WMS, existencias y merma.</p></div></div>
-      <div class="sec">Herramientas</div>
-      <div class="cards" id="cards"></div>
+  <div class="form">
+    <div class="box">
+      <span class="mk"></span>
+      <h1>Inicia sesión</h1>
+      <p>Entra con tu cuenta de Google para usar todas las herramientas y ver la misma información en tu PC y en tu celular.</p>
+      <button class="gbtn" id="gBtn"><svg viewBox="0 0 48 48" aria-hidden="true"><path fill="#FFC107" d="M43.6 20.1H42V20H24v8h11.3C33.7 32.7 29.2 36 24 36c-6.6 0-12-5.4-12-12s5.4-12 12-12c3.1 0 5.8 1.2 7.9 3.1l5.7-5.7C34 6.1 29.3 4 24 4 13 4 4 13 4 24s9 20 20 20 20-9 20-20c0-1.3-.1-2.6-.4-3.9z"/><path fill="#FF3D00" d="m6.3 14.7 6.6 4.8C14.7 15.1 19 12 24 12c3.1 0 5.8 1.2 7.9 3.1l5.7-5.7C34 6.1 29.3 4 24 4 16.3 4 9.7 8.3 6.3 14.7z"/><path fill="#4CAF50" d="M24 44c5.2 0 9.9-2 13.4-5.2l-6.2-5.2C29.2 35.1 26.7 36 24 36c-5.2 0-9.6-3.3-11.3-8l-6.5 5C9.5 39.6 16.2 44 24 44z"/><path fill="#1976D2" d="M43.6 20.1H42V20H24v8h11.3c-.8 2.2-2.2 4.2-4.1 5.6l6.2 5.2C37 39.2 44 34 44 24c0-1.3-.1-2.6-.4-3.9z"/></svg>Continuar con Google</button>
+      <div class="err" id="gErr"></div>
+      <div class="legal"><span data-ic="lock"></span><span>Solo las cuentas autorizadas pueden ver los datos. Si tu cuenta no tiene permiso, pide que la agreguen.</span></div>
     </div>
   </div>
-</main>
+</section>
+
+<div class="app">
+  <aside class="sidebar" id="sb">
+    <a class="brand" id="brand" href="#" title="Menú"><span class="mk" id="logo"></span><div class="tx"><div class="t1">Inventarios</div><div class="t2">Panel unificado</div></div></a>
+    <nav class="nav" id="nav"></nav>
+    <div class="promo"><span class="wm"></span>Inventarios eficientes,<br>procesos más simples.</div>
+    <div class="menu-pop" id="userMenu"></div>
+    <button class="me" id="me" aria-haspopup="menu"><span class="av" id="av"></span><span class="who"><b id="meName">—</b><span id="meMail"></span></span><span class="chev" data-ic="down"></span></button>
+  </aside>
+  <main>
+    <header class="topbar">
+      <button class="ibtn opt" id="compactBtn" title="Contraer menú"></button>
+      <div class="crumbs"><span class="root">Inventarios</span><span class="sep">/</span><b id="crumb">Inicio</b></div>
+      <span class="sync" id="sync" title="Estado de la sesión"><span class="dot"></span><span id="syncTxt">Conectando…</span></span>
+      <span class="vsep"></span>
+      <button class="ibtn" id="reloadBtn" title="Recargar herramienta" data-ic="refresh"></button>
+      <button class="ibtn" id="themeBtn" title="Tema"></button>
+      <button class="ibtn opt" id="newTabBtn" title="Abrir en pestaña nueva" data-ic="external"></button>
+    </header>
+    <div class="stage" id="stage">
+      <div class="loading-bar" id="lbar"></div>
+      <div class="frame active home" id="f-home">
+        <div class="home-in">
+          <div class="hello">
+            <div><h1 id="hola">Hola</h1><p>Este es el resumen de tus inventarios.</p></div>
+            <span class="date"><span data-ic="calendar"></span><span id="hoyTxt"></span></span>
+          </div>
+          <div class="kpis" id="kpis"></div>
+          <div class="sec">General</div>
+          <div class="cards" id="cardsG"></div>
+          <div class="sec">Control y auditoría</div>
+          <div class="cards" id="cardsC"></div>
+          <div class="foot-note"><span data-ic="shield"></span>Los Excel se leen en tu navegador; a la nube solo va el plan y los conteos.</div>
+        </div>
+      </div>
+    </div>
+  </main>
+</div>
+
 <script src="js/icons.js"></script>
 <script type="module">
-  // Lista de herramientas (antes estaba en apps-config.js, que no venía en la carpeta)
+  const MK = (h) => (window.MARCA || (() => ''))(h);
   const APPS = [
-    { id: 'ciclicos', name: 'Cíclicos de Inventario', desc: 'Plan mensual, cíclicos por producto o posición, captura en celular e impresión.', icon: 'calendar', path: 'ciclicos.html' },
-    { id: 'auditoria', name: 'Auditoría Base vs WMS', desc: 'Compara existencias base contra WMS para los SKU del plan.', icon: 'search', path: 'modulos/auditoria.html' },
-    { id: 'cotejo', name: 'Cotejo WMS · Existencias', desc: 'Tablero de diferencias por lote entre WMS y existencias.', icon: 'chart', path: 'modulos/cotejo-wms.html' },
-    { id: 'conciliacion', name: 'Conciliación de Merma', desc: 'Descuenta lo enviado a Calidad contra el registro interno de mermas.', icon: 'scale', path: 'modulos/conciliacion-merma.html' },
-    { id: 'cruce', name: 'Cruce Merma × Calidad', desc: 'Cruce diario Inventarios × Calidad × Sistemas.', icon: 'merge', path: 'modulos/cruce-merma-calidad.html' },
+    { id: 'ciclicos', grupo: 'G', name: 'Cíclicos de Inventario', desc: 'Plan mensual ABC, cíclicos por producto o rack, captura en celular e impresión.', icon: 'calendar', path: 'ciclicos.html' },
+    { id: 'auditoria', grupo: 'C', name: 'Auditoría Base vs WMS', desc: 'Compara existencias base contra WMS para los SKU del plan.', icon: 'search', path: 'modulos/auditoria.html' },
+    { id: 'cotejo', grupo: 'C', name: 'Cotejo WMS · Existencias', desc: 'Tablero de diferencias por lote entre WMS y existencias.', icon: 'chart', path: 'modulos/cotejo-wms.html' },
+    { id: 'conciliacion', grupo: 'C', name: 'Conciliación de Merma', desc: 'Descuenta lo enviado a Calidad contra el registro interno de mermas.', icon: 'scale', path: 'modulos/conciliacion-merma.html' },
+    { id: 'cruce', grupo: 'C', name: 'Cruce Merma × Calidad', desc: 'Cruce diario Inventarios × Calidad × Sistemas.', icon: 'merge', path: 'modulos/cruce-merma-calidad.html' },
   ];
+  const $ = (s) => document.querySelector(s);
+  const esc = (s) => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
   const mobile = () => matchMedia('(max-width:760px)').matches;
-  const nav = document.getElementById('nav'), cards = document.getElementById('cards'), stage = document.getElementById('stage');
-  APPS.forEach(a => {
-    nav.insertAdjacentHTML('beforeend', `<a class="nav-item" data-t="${a.id}" href="${a.path}"><div class="nav-icon">${IC(a.icon)}</div><div><div class="n1">${a.name}</div><div class="n2">${a.desc}</div></div></a>`);
-    cards.insertAdjacentHTML('beforeend', `<a class="card" data-t="${a.id}" href="${a.path}"><div class="nav-icon">${IC(a.icon)}</div><h3>${a.name}</h3><p>${a.desc}</p><span class="go">Abrir ${IC('arrow')}</span></a>`);
-    stage.insertAdjacentHTML('beforeend', `<div class="frame" id="f-${a.id}"><iframe data-src="${a.path}" title="${a.name}"></iframe></div>`);
-  });
-  document.querySelectorAll("[data-ic]").forEach(e => e.insertAdjacentHTML("afterbegin", IC(e.dataset.ic)));
-  document.getElementById('logo').innerHTML = (window.MARCA||(()=>''))(40); document.getElementById('heroMark').innerHTML = (window.MARCA||(()=>''))(64);
+
+  // ---------- armado ----------
+  const item = (a) => `<a class="nav-item" data-t="${a.id}" href="#${a.id}" title="${esc(a.name)}"><span class="ni">${IC(a.icon)}</span><span class="lbl">${esc(a.name)}</span></a>`;
+  $('#nav').innerHTML = `<div class="nav-label">General</div>
+    <a class="nav-item active" data-t="home" href="#" title="Inicio"><span class="ni">${IC('home')}</span><span class="lbl">Inicio</span></a>
+    ${APPS.filter(a => a.grupo === 'G').map(item).join('')}
+    <div class="nav-label">Control y auditoría</div>
+    ${APPS.filter(a => a.grupo === 'C').map(item).join('')}`;
+  const card = (a) => `<a class="card ${a.grupo === 'G' ? 'main' : ''}" data-t="${a.id}" href="#${a.id}"><span class="cic">${IC(a.icon)}</span><h3>${esc(a.name)}</h3><p>${esc(a.desc)}</p><span class="go">Abrir ${IC('arrow')}</span></a>`;
+  $('#cardsG').innerHTML = APPS.filter(a => a.grupo === 'G').map(card).join('');
+  $('#cardsC').innerHTML = APPS.filter(a => a.grupo === 'C').map(card).join('');
+  APPS.forEach(a => $('#stage').insertAdjacentHTML('beforeend', `<div class="frame" id="f-${a.id}"><iframe data-src="${a.path}" title="${esc(a.name)}" allow="camera; clipboard-read; clipboard-write; fullscreen"></iframe></div>`));
+  document.querySelectorAll('[data-ic]').forEach(e => e.insertAdjacentHTML('afterbegin', IC(e.dataset.ic)));
+  document.querySelectorAll('.gate .mk').forEach(e => { e.innerHTML = MK(e.closest('.side') ? 56 : 48); });
+  $('#splashMk').innerHTML = MK(64);
+  $('#logo').innerHTML = MK(36);
+  document.querySelector('.promo .wm').innerHTML = MK(92);
+  document.querySelector('.bigmark').innerHTML = MK(360);
+  $('#hoyTxt').textContent = new Date().toLocaleDateString('es-MX', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }).replace(/^./, c => c.toUpperCase());
+
+  // ---------- navegación ----------
   let cur = 'home';
-  function go(t) {
+  function go(t, sub) {
+    if (t !== 'home' && !APPS.some(a => a.id === t)) t = 'home';
     cur = t;
+    const app = APPS.find(a => a.id === t);
     document.querySelectorAll('.nav-item').forEach(e => e.classList.toggle('active', e.dataset.t === t));
     document.querySelectorAll('.frame').forEach(e => e.classList.toggle('active', e.id === 'f-' + t));
-    document.getElementById('crumb').textContent = t === 'home' ? 'Inicio' : APPS.find(a => a.id === t).name;
-    const f = document.querySelector(`#f-${t} iframe`); if (f && !f.src) f.src = f.dataset.src;
-    document.getElementById('sb').classList.remove('open');
-    history.replaceState(null, '', t === 'home' ? '#' : '#' + t);
+    $('#crumb').textContent = app ? app.name : 'Inicio';
+    document.title = (app ? app.name : 'Inicio') + ' · Inventarios';
+    const f = document.querySelector(`#f-${t} iframe`);
+    if (f && !f.getAttribute('src')) {
+      const bar = $('#lbar'); bar.style.opacity = 1; bar.style.width = '70%';
+      f.onload = () => { bar.style.width = '100%'; setTimeout(() => { bar.style.opacity = 0; bar.style.width = 0; }, 300); };
+      f.src = f.dataset.src + (sub ? '#' + sub : '');
+    }
+    $('#sb').classList.remove('open');
+    $('#reloadBtn').style.display = app ? '' : 'none';
+    $('#newTabBtn').hidden = !app;
+    if (!app) pintarResumen();
   }
-  document.querySelectorAll('[data-t]').forEach(el => el.addEventListener('click', (e) => {
-    // En el celular se abre la herramienta a pantalla completa (sin marco)
-    if (mobile() || e.ctrlKey || e.metaKey) return;
-    e.preventDefault(); go(el.dataset.t);
-  }));
-  document.getElementById('menuBtn').onclick = () => document.getElementById('sb').classList.toggle('open');
-  document.getElementById('reloadBtn').onclick = () => { const f = document.querySelector(`#f-${cur} iframe`); if (f && f.src) f.src = f.src; };
-  document.getElementById('newTabBtn').onclick = () => { const a = APPS.find(x => x.id === cur); if (a) window.open(a.path, '_blank'); };
-  // Tema claro/oscuro (se aplica también a las herramientas abiertas) y nombre arriba
-  const tb = document.getElementById('themeBtn');
-  const paintTheme = () => { tb.innerHTML = IC(document.documentElement.dataset.theme === 'oscuro' ? 'sun' : 'moon'); };
+  const fromHash = () => { const [t, ...sub] = decodeURIComponent(location.hash.slice(1)).split('|'); go(t || 'home', sub.join('|')); };
+  window.addEventListener('hashchange', () => { if (arrancado) fromHash(); });
+  $('#brand').onclick = (e) => { e.preventDefault(); if (mobile()) $('#sb').classList.toggle('open'); else location.hash = ''; };
+  document.addEventListener('click', (e) => {
+    const sb = $('#sb');
+    if (mobile() && sb.classList.contains('open') && !sb.contains(e.target)) sb.classList.remove('open');
+    if (!e.target.closest('#me') && !e.target.closest('#userMenu')) $('#userMenu').classList.remove('open');
+  });
+  const pintarCompact = () => { const on = document.documentElement.classList.contains('compact'); $('#compactBtn').innerHTML = IC(on ? 'expand' : 'collapse'); $('#compactBtn').title = on ? 'Expandir menú' : 'Contraer menú'; };
+  $('#compactBtn').onclick = () => {
+    const on = document.documentElement.classList.toggle('compact');
+    try { localStorage.setItem('menuCompacto', on ? '1' : '0'); } catch (e) {}
+    pintarCompact();
+  };
+  pintarCompact();
+  $('#reloadBtn').onclick = () => { const f = document.querySelector(`#f-${cur} iframe`); if (f && f.getAttribute('src')) { try { f.contentWindow.location.reload(); } catch (e) { f.src = f.src; } } };
+  $('#newTabBtn').onclick = () => { const a = APPS.find(x => x.id === cur); if (a) window.open(a.path + '?solo=1', '_blank'); };
+
+  // ---------- tema ----------
+  const tb = $('#themeBtn');
+  const paintTheme = () => { const o = document.documentElement.dataset.theme === 'oscuro'; tb.innerHTML = IC(o ? 'sun' : 'moon'); tb.title = o ? 'Tema claro' : 'Tema oscuro'; };
   tb.onclick = () => {
     const t = document.documentElement.dataset.theme === 'oscuro' ? 'claro' : 'oscuro';
     document.documentElement.dataset.theme = t; try { localStorage.setItem('tema', t); } catch (e) {}
@@ -141,18 +161,96 @@
     paintTheme();
   };
   paintTheme();
-  const paintUser = () => { const n = localStorage.getItem('usuarioNombre') || ''; document.getElementById('userName').innerHTML = n ? IC('user') + ' ' + n.replace(/[<>&]/g, '') : ''; };
-  paintUser(); window.addEventListener('storage', (e) => { if (e.key === 'usuarioNombre') paintUser(); if (e.key === 'tema') { document.documentElement.dataset.theme = e.newValue; paintTheme(); } });
-  setInterval(paintUser, 3000);
-  const h0 = location.hash.slice(1); if (h0 && APPS.some(a => a.id === h0) && !mobile()) go(h0);
+  window.addEventListener('storage', (e) => { if (e.key === 'tema' && e.newValue) { document.documentElement.dataset.theme = e.newValue; paintTheme(); } });
 
-  // Logo guardado en Ajustes (Cíclicos → Archivos y ajustes)
+  // ---------- estado de sincronización (lo avisa Cíclicos) ----------
+  let syncDeApp = false, usuario = null, arrancado = false;
+  const pintarSync = (txt, cls, t2) => { const s = $('#sync'); s.className = 'sync ' + (cls || ''); $('#syncTxt').innerHTML = esc(txt) + (t2 ? ` <span class="t2">· ${esc(t2)}</span>` : ''); s.title = txt; };
+  window.addEventListener('message', (e) => {
+    if (e.origin !== location.origin || !e.data || e.data.tipo !== 'sync') return;
+    syncDeApp = true; pintarSync(e.data.texto, e.data.estado, e.data.estado === 'ok' ? new Date().toLocaleTimeString('es-MX', { hour: 'numeric', minute: '2-digit' }) : '');
+  });
+  $('#sync').onclick = () => { const f = document.querySelector('#f-ciclicos iframe'); if (cur === 'ciclicos' && f?.contentWindow) f.contentWindow.postMessage({ tipo: 'abrirSync' }, location.origin); };
+  let modoAuth = '';
+  const pintarRed = () => { if (syncDeApp) return; if (modoAuth === 'local') return pintarSync('Guardado en este equipo', 'warn'); pintarSync(navigator.onLine ? (usuario ? 'Sesión activa' : 'Conectando…') : 'Sin internet', navigator.onLine ? (usuario ? 'ok' : '') : 'warn'); };
+  addEventListener('online', pintarRed); addEventListener('offline', pintarRed);
+
+  // ---------- resumen del inicio (datos guardados en este equipo) ----------
+  let Store = null;
+  const hoy = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
+  const vacio = (v) => v === null || v === undefined || v === '';
+  function pintarResumen() {
+    const t = hoy(), mes = t.slice(0, 7);
+    const all = Store ? Store.all('conteos') : [];
+    const delMes = all.filter(c => c.mes === mes), deHoy = delMes.filter(c => c.fecha === t);
+    const hechos = (l) => l.filter(c => !vacio(c.fisico)).length;
+    const venc = delMes.filter(c => c.fecha < t && vacio(c.fisico) && !c.noRealizable).length;
+    const cum = delMes.filter(c => c.fecha <= t);
+    const pc = cum.length ? Math.round(hechos(cum) / cum.length * 1000) / 10 : 0;
+    const k = (cls, ic, lbl, v, s) => `<div class="kpi ${cls}"><span class="kic">${IC(ic)}</span><div><div class="k">${lbl}</div><div class="v">${v}</div><div class="s">${s}</div></div></div>`;
+    $('#kpis').innerHTML = [
+      k('', 'box', 'Conteos de hoy', deHoy.length, `${hechos(deHoy)} realizados`),
+      k('g', 'done', 'Cumplimiento del mes', pc + '%', `${hechos(cum)} de ${cum.length} a la fecha`),
+      k('r', 'alertc', 'Vencidos', venc, 'sin contar en el mes'),
+      k('n', 'list', 'Programados del mes', delMes.length, `${new Set(delMes.map(c => c.sku)).size} SKU`),
+    ].join('');
+  }
+  pintarResumen();
+  (async () => {
+    try {
+      ({ Store } = await import('./js/store.js'));
+      await Store.init({ cloud: false });
+      const paintLogo = () => { const a = Store.get('ajustes', 'main'); $('#logo').innerHTML = a?.logo ? `<img src="${a.logo}" alt="Logo">` : MK(36); };
+      paintLogo(); pintarResumen();
+      let tR = null;
+      Store.on(({ col }) => { if (col === 'ajustes') paintLogo(); if (col === 'conteos' && cur === 'home') { clearTimeout(tR); tR = setTimeout(pintarResumen, 300); } });
+    } catch (e) { console.warn(e); }
+  })();
+
+  // ---------- sesión ----------
+  const iniciales = (n) => (n || '?').split(/\s+/).filter(Boolean).slice(0, 2).map(p => p[0].toUpperCase()).join('');
+  const saludo = () => { const hr = new Date().getHours(); return hr < 12 ? 'Buenos días' : hr < 19 ? 'Buenas tardes' : 'Buenas noches'; };
+  function pintarUsuario(u) {
+    let guardado = ''; try { guardado = localStorage.getItem('usuarioNombre') || ''; } catch (e) {}
+    const nombre = u?.name || guardado || 'Invitado';
+    $('#meName').textContent = nombre;
+    $('#meMail').textContent = u?.email || (u === null ? 'Sin sesión' : 'Este equipo');
+    $('#av').innerHTML = u?.photo ? `<img src="${esc(u.photo)}" alt="" referrerpolicy="no-referrer">` : esc(iniciales(nombre));
+    $('#hola').textContent = `${saludo()}, ${nombre.split(' ')[0]}`;
+    $('#userMenu').innerHTML = `<div class="hd"><b>${esc(nombre)}</b>${esc(u?.email || '')}</div>
+      ${u?.email ? `<button class="danger" id="outBtn">${IC('logout')} Cerrar sesión</button>` : ''}`;
+    $('#outBtn') && ($('#outBtn').onclick = async () => { const m = await import('./js/auth.js'); await m.salir(); });
+  }
+  $('#me').onclick = () => $('#userMenu').classList.toggle('open');
+  async function entrarGoogle() {
+    const b = $('#gBtn'), er = $('#gErr'); b.disabled = true; er.classList.remove('show');
+    const m = await import('./js/auth.js');
+    try { await m.entrar(); } catch (e) { er.textContent = m.mensajeError(e); er.classList.add('show'); }
+    finally { b.disabled = false; }
+  }
+  $('#gBtn').onclick = entrarGoogle;
+
+  const quitarSplash = () => { const s = $('#splash'); if (!s) return; s.classList.add('hide'); setTimeout(() => s.remove(), 300); };
+  const arrancar = () => { if (!arrancado) { arrancado = true; fromHash(); } };
   try {
-    const { Store } = await import('./js/store.js');
-    await Store.init({ cloud: false });
-    const paint = () => { const a = Store.get('ajustes', 'main'); document.getElementById('logo').innerHTML = a?.logo ? `<img src="${a.logo}" alt="Logo">` : (window.MARCA||(()=>''))(40); };
-    paint(); Store.on(({ col }) => col === 'ajustes' && paint());
-  } catch (e) { console.warn(e); }
+    const m = await import('./js/auth.js');
+    await m.iniciarAuth((u, modo) => {
+      usuario = u; modoAuth = modo; pintarUsuario(modo === 'local' ? undefined : u); pintarRed();
+      const bloquear = modo === 'nube' && !u;
+      $('#gate').classList.toggle('show', bloquear);
+      if (bloquear && arrancado) {
+        // al cerrar sesión se descargan las herramientas abiertas
+        document.querySelectorAll('.frame iframe').forEach(f => f.removeAttribute('src'));
+        syncDeApp = false; arrancado = false; history.replaceState(null, '', location.pathname); go('home');
+      }
+      if (!bloquear) arrancar();
+      quitarSplash();
+    });
+  } catch (e) {
+    console.warn('Sin sesión en la nube', e);
+    pintarUsuario(undefined); arrancar(); quitarSplash();
+  }
+  setTimeout(quitarSplash, 6000);
 
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
 </script>
