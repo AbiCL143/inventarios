@@ -605,3 +605,12 @@ table.t tr[hidden]{display:none}
 #print table.xs{border-collapse:collapse;table-layout:fixed;width:auto;font-family:Calibri,Carlito,"Segoe UI",Arial,sans-serif;font-size:11pt;color:#000}
 #print table.xs td{border:none;padding:0 3px;font-size:11pt;white-space:nowrap;overflow:hidden;text-overflow:clip;line-height:1.15;-webkit-print-color-adjust:exact;print-color-adjust:exact}
 #print table.xs tr{page-break-inside:avoid}
+/* captura: coincide / diferente / no está */
+.ck.warn{color:var(--amber)}
+.ck.warn.on{background:var(--amber);border-color:var(--amber);color:#fff}
+.cap-row.miss{border-left-color:var(--red)}
+.cap-row.diff{border-left-color:var(--amber)}
+.cap-row.miss .cap-sum .cnt{color:var(--red)}
+.cap-row.diff .cap-sum .cnt,.cap-row.diff .cap-sum .dif{color:var(--amber)}
+.cap-act{gap:8px}
+@media (max-width:400px){.ck{width:54px;height:52px}.ck .ic{width:26px;height:26px}}
