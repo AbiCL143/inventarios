@@ -1,10 +1,10 @@
 // Service worker: guarda la app en el dispositivo para que abra rápido y sin internet.
 // Cambia VERSION cada vez que publiques cambios para que se actualice.
-const VERSION = 'v19-2026-12-11';
+const VERSION = 'v20-2026-12-11';
 const CORE = [
   './css/app.css', './css/panel.css', './css/modulos.css', './js/app.js', './js/auth.js', './js/en-panel.js', './js/modulo.js',
   './js/icons.js', './js/core.js', './js/store.js', './js/excel.js', './js/firebase-config.js',
-  './lib/exceljs.min.js', './lib/xlsx.mini.min.js', './lib/jszip.min.js', './lib/FileSaver.min.js', './img/icono.svg', './img/icono-192.png',
+  './lib/exceljs.min.js', './lib/xlsx.mini.min.js', './lib/jszip.min.js', './lib/FileSaver.min.js', './img/icono.svg', './img/icono-192.png', './plantillas/ciclico-base.xlsx',
 ];
 
 self.addEventListener('install', (e) => {
