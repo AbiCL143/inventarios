@@ -85,6 +85,15 @@ export function makeLocationRules(aj) {
 }
 
 // Descompone P01SE RR PP NN -> {rack, pos, nivel}
+// Grupo de una ubicación para los cíclicos por rack: 1–11, 'R' (Recibo) u 'O' (otra).
+export function grupoRack(u, rules) {
+  const s = String(u || '').trim().toUpperCase();
+  if (s.includes('RECIBO')) return 'R';
+  const p = parseUbicacion(s);
+  if (p) return p.rack;
+  if (rules && rules.isMerma(s)) return 11;
+  return 'O';
+}
 export function parseUbicacion(u) {
   const x = /^P01SE(\d{2})(\d{2})(\d{2})$/.exec(String(u || '').trim().toUpperCase());
   return x ? { rack: +x[1], pos: +x[2], nivel: +x[3] } : null;
@@ -102,6 +111,21 @@ export function filtrarInventario(inv, criterio, rules, includeMerma) {
     if (!includeMerma && rules.isMerma(r.ubicacion)) continue;
     if (skus) { if (!skus.has(r.sku)) continue; }
     else {
+      if (criterio.racks || criterio.recibo) {
+        // Varios racks (1–11) y/o Recibo. La merma exacta (P01SEMR01…) cuenta como rack 11.
+        const u = String(r.ubicacion || '').trim().toUpperCase();
+        const p = parseUbicacion(u);
+        const racks = criterio.racks || [];
+        let ok = false;
+        if (criterio.recibo && u.includes('RECIBO')) ok = true;
+        else if (p && racks.includes(p.rack)) {
+          ok = !(criterio.posDesde && p.pos < +criterio.posDesde) && !(criterio.posHasta && p.pos > +criterio.posHasta)
+            && !(criterio.nivelDesde && p.nivel < +criterio.nivelDesde) && !(criterio.nivelHasta && p.nivel > +criterio.nivelHasta);
+        } else if (!p && racks.includes(11) && rules.isMerma(u)) ok = true;
+        if (!ok) continue;
+        if (t && !normText(r.ubicacion).includes(t)) continue;
+        out.push(r); continue;
+      }
       if (t && !normText(r.ubicacion).includes(t)) continue;
       if (criterio.rack) {
         const p = parseUbicacion(r.ubicacion);

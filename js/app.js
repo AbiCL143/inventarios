@@ -6,7 +6,7 @@ import { Store } from './store.js';
 import {
   DEFAULT_AJUSTES, makeLocationRules, filtrarInventario, lotesParaSeleccion, construirCatalogo,
   clasificarABC, asignarDias, evaluar, kpis, diasHabiles, escapeHtml as h, num, fmt, pct, uid,
-  today, monthKey, fechaCorta, fechaLarga, nombreMes, normText,
+  today, monthKey, fechaCorta, fechaLarga, nombreMes, normText, grupoRack,
 } from './core.js';
 
 const $ = (s, el = document) => el.querySelector(s);
@@ -85,7 +85,7 @@ function loadAjustes() {
   if (S.nuevo.ciego === null) S.nuevo.ciego = false;
   if (S.nuevo._mermaCampo !== d.campoExistencia) { S.nuevo.merma = (d.campoExistencia || 'almacen') !== 'ok'; S.nuevo._mermaCampo = d.campoExistencia; }
   const slot = $('#logoSlot');
-  slot.innerHTML = d.logo ? `<img class="logo" src="${d.logo}" alt="Logo">` : `<a class="logo-ph" href="#archivos" title="Sube tu logo en Archivos y ajustes">Tu logo</a>`;
+  slot.innerHTML = d.logo ? `<img class="logo" src="${d.logo}" alt="Logo">` : `<a class="brandmark" href="#plan" title="Inventarios">${MARCA(38)}</a>`;
 }
 
 // Construye los índices de lotes con la existencia elegida (almacén u OK).
@@ -304,7 +304,7 @@ function viewPlan(v) {
     </div>
     ${lista.some(c => c.noRealizable) ? `<div class="msg warn row" style="align-items:center"><span class="grow">${lista.filter(c => c.noRealizable).length} producto(s) de este día no se pueden contar porque están en movimiento (cargas y descargas).</span><button class="btn xs" id="btnQuitMov">Quitar marcas</button></div>` : ''}
     <p class="hint">Exist. WMS y ${nomCampo()} se llenan solos con los archivos cargados. El físico se llena al terminar la captura en el celular (o con el lápiz si contaste a mano).</p>
-    <div class="tbl-wrap"><table class="t"><thead><tr><th>Código</th><th>Producto</th><th>Clase</th><th>Exist. WMS</th><th>${nomCampo()}</th><th>Físico</th><th>Dif.</th><th>% Exact.</th><th>Estatus</th><th class="only-pc">Causa raíz</th><th class="only-pc">Responsable</th><th class="only-pc">Observaciones</th><th class="only-pc">Coincidencia por lote</th><th>Cíclico</th></tr></thead><tbody>
+    <div class="tbl-wrap"><table class="t plan"><thead><tr><th>Código</th><th>Producto</th><th>Clase</th><th>Exist. WMS</th><th>${nomCampo()}</th><th>Físico</th><th>Dif.</th><th>% Exact.</th><th>Estatus</th><th class="only-pc">Causa raíz</th><th class="only-pc">Responsable</th><th class="only-pc">Observaciones</th><th class="only-pc">Coincidencia por lote</th><th>Cíclico</th></tr></thead><tbody>
     ${lista.map(c => planRowHtml(c, causas, resp)).join('')}
     </tbody></table></div></div>`;
 
@@ -745,7 +745,7 @@ function viewNuevo(v) {
   v.innerHTML = `
   <div class="card">
     <div class="row" style="align-items:center;margin-bottom:10px"><h2 class="grow">Nuevo cíclico</h2>
-      <div class="seg"><button data-t="producto" class="${N.tipo === 'producto' ? 'on' : ''}">Por producto</button><button data-t="posicion" class="${N.tipo === 'posicion' ? 'on' : ''}">Por posición</button></div></div>
+      <div class="seg"><button data-t="producto" class="${N.tipo === 'producto' ? 'on' : ''}">Por producto</button><button data-t="posicion" class="${N.tipo === 'posicion' ? 'on' : ''}">Por rack</button></div></div>
     <div id="crit"></div>
     <div class="row" style="margin-top:12px">
       <label class="field">Fecha de conteo<input type="date" id="nFecha" value="${N.fecha}"></label>
@@ -754,7 +754,7 @@ function viewNuevo(v) {
       <label class="field grow">Título (opcional)<input type="text" id="nTit" value="${h(N.titulo)}" placeholder="Se pone solo si lo dejas vacío"></label>
     </div>
     <div class="row" style="margin-top:12px;gap:18px">
-      <label class="chk"><input type="checkbox" id="nMerma" ${N.merma ? 'checked' : ''}> Incluir posiciones de merma</label>
+      <label class="chk"><input type="checkbox" id="nMerma" ${N.merma ? 'checked' : ''}> ${N.tipo === 'posicion' ? 'Incluir merma (rack 11)' : 'Incluir posiciones de merma'}</label>
     </div>
   </div>
   <div class="card"><div class="row" style="align-items:center"><h2 class="grow">Vista previa</h2><button class="btn pri big" id="btnCrear">Crear cíclico</button></div><div id="prev"></div></div>`;
@@ -787,17 +787,35 @@ function viewNuevo(v) {
     $('#nPorSku').onchange = (e) => { N.porSku = e.target.checked; preview(); };
   } else {
     const P = N.pos;
+    if (!Array.isArray(P.racks)) { P.racks = P.rack ? [+P.rack] : []; P.recibo = false; P.porRack = true; }
+    const p2 = (n) => String(n).padStart(2, '0');
+    const todos = P.racks.length === 11;
     crit.innerHTML = `
-      <p class="hint">Ubicación con formato P01SE + rack + posición + nivel (ej. P01SE051203 = rack 05, posición 12, nivel 03). Deja vacíos los límites que no quieras usar.</p>
-      <div class="row">
-        <label class="field">Rack<input class="sm" type="number" inputmode="numeric" data-p="rack" value="${P.rack}"></label>
+      <p class="hint">Cíclico por ubicación, fuera del plan. Elige racks sueltos, todos, o Recibo.</p>
+      <div class="rk-grid">
+        ${Array.from({ length: 11 }, (_, i) => i + 1).map(n => `<button type="button" class="rk ${P.racks.includes(n) ? 'on' : ''}" data-rk="${n}">${p2(n)}${n === 11 ? '<small>merma</small>' : ''}</button>`).join('')}
+        <button type="button" class="rk all ${todos ? 'on' : ''}" data-rk="todos">Todos</button>
+        <button type="button" class="rk rec ${P.recibo ? 'on' : ''}" data-rk="recibo">Recibo</button>
+      </div>
+      <div class="row" style="gap:18px;margin-top:10px">
+        <label class="chk"><input type="checkbox" id="rkPor" ${P.porRack !== false ? 'checked' : ''}> Un cíclico por rack (Recibo aparte)</label>
+      </div>
+      <details class="mas" ${P.posDesde || P.posHasta || P.nivelDesde || P.nivelHasta || P.texto ? 'open' : ''}><summary>Más filtros (posición, nivel, texto)</summary>
+      <div class="row" style="margin-top:8px">
         <label class="field">Posición desde<input class="sm" type="number" inputmode="numeric" data-p="posDesde" value="${P.posDesde}"></label>
         <label class="field">hasta<input class="sm" type="number" inputmode="numeric" data-p="posHasta" value="${P.posHasta}"></label>
         <label class="field">Nivel desde<input class="sm" type="number" inputmode="numeric" data-p="nivelDesde" value="${P.nivelDesde}"></label>
         <label class="field">hasta<input class="sm" type="number" inputmode="numeric" data-p="nivelHasta" value="${P.nivelHasta}"></label>
-        <span class="hint" style="margin:0 6px 10px">o</span>
-        <label class="field grow">Ubicación contiene<input type="search" data-p="texto" value="${h(P.texto)}" placeholder="Ej. P01SE05 o PISO"></label>
-      </div>`;
+        <label class="field grow">Ubicación contiene<input type="search" data-p="texto" value="${h(P.texto)}" placeholder="Ej. P01SE0512"></label>
+      </div></details>`;
+    $$('[data-rk]', crit).forEach(b => b.onclick = () => {
+      const k = b.dataset.rk;
+      if (k === 'todos') P.racks = P.racks.length === 11 ? [] : Array.from({ length: 11 }, (_, i) => i + 1);
+      else if (k === 'recibo') P.recibo = !P.recibo;
+      else { const n = +k; P.racks = P.racks.includes(n) ? P.racks.filter(x => x !== n) : [...P.racks, n].sort((a, b) => a - b); }
+      viewNuevo(v);
+    });
+    $('#rkPor', crit).onchange = (e) => { P.porRack = e.target.checked; preview(); };
     $$('[data-p]', crit).forEach(i => i.oninput = () => { P[i.dataset.p] = i.value.trim(); preview(); });
   }
   $$('.seg button', v).forEach(b => b.onclick = () => { N.tipo = b.dataset.t; render(); });
@@ -822,20 +840,22 @@ function criterioActual() {
   const N = S.nuevo;
   if (N.tipo === 'producto') return { tipo: 'producto', skus: [...N.skus] };
   const P = N.pos;
+  if (Array.isArray(P.racks)) return { tipo: 'posicion', racks: [...P.racks], recibo: !!P.recibo, posDesde: P.posDesde ? +P.posDesde : null, posHasta: P.posHasta ? +P.posHasta : null, nivelDesde: P.nivelDesde ? +P.nivelDesde : null, nivelHasta: P.nivelHasta ? +P.nivelHasta : null, texto: P.texto || '' };
   return { tipo: 'posicion', rack: P.rack ? +P.rack : null, posDesde: P.posDesde ? +P.posDesde : null, posHasta: P.posHasta ? +P.posHasta : null, nivelDesde: P.nivelDesde ? +P.nivelDesde : null, nivelHasta: P.nivelHasta ? +P.nivelHasta : null, texto: P.texto || '' };
 }
 
 function preview() {
   const box = $('#prev'); if (!box) return;
   const crit = criterioActual();
-  if ((crit.tipo === 'producto' && !crit.skus.length) || (crit.tipo === 'posicion' && !crit.rack && !crit.texto)) {
-    box.innerHTML = `<p class="hint">${crit.tipo === 'producto' ? 'Agrega uno o más productos.' : 'Indica al menos el rack o un texto de ubicación.'}</p>`; return;
+  if ((crit.tipo === 'producto' && !crit.skus.length) || (crit.tipo === 'posicion' && !crit.rack && !(crit.racks || []).length && !crit.recibo && !crit.texto)) {
+    box.innerHTML = `<p class="hint">${crit.tipo === 'producto' ? 'Agrega uno o más productos.' : 'Elige uno o más racks, Todos o Recibo.'}</p>`; return;
   }
   const rows = filtrarInventario(S.inv.rows, crit, S.rules, S.nuevo.merma);
   const all = filtrarInventario(S.inv.rows, crit, S.rules, true);
   const excl = all.length - rows.length;
   const skus = new Set(rows.map(r => r.sku)), lotes = new Set(rows.map(r => r.lote).filter(Boolean)), ubic = new Set(rows.map(r => r.ubicacion));
-  const nCic = crit.tipo === 'producto' && S.nuevo.porSku ? skus.size : 1;
+  const grupos = crit.racks ? [...new Set(rows.map(r => grupoRack(r.ubicacion, S.rules)))] : [];
+  const nCic = crit.tipo === 'producto' && S.nuevo.porSku ? skus.size : (crit.racks && S.nuevo.pos.porRack !== false ? grupos.length : 1);
   box.innerHTML = `<p class="hint"><b>${rows.length}</b> tarima(s) · ${skus.size} SKU · ${lotes.size} lote(s) · ${ubic.size} ubicación(es) → se crearán <b>${nCic}</b> cíclico(s).${excl ? ` Se excluyeron ${excl} renglón(es) en merma.` : ''}</p>
   ${rows.length ? `<div class="tbl-wrap" style="max-height:45vh"><table class="t"><thead><tr><th>Ubicación</th><th>SKU</th><th>Descripción</th><th>Lote</th><th>Cantidad</th><th>Id QR</th></tr></thead><tbody>
   ${rows.slice(0, 300).map(r => `<tr><td>${h(r.ubicacion)}</td><td>${h(r.sku)}</td><td>${h(r.descripcion)}</td><td>${h(r.lote)}</td><td class="num">${h(r.cantidad)}</td><td>${h(r.id_qr)}</td></tr>`).join('')}
@@ -853,7 +873,17 @@ function construirCiclico({ tipo, criterio, rows, skus, titulo, fecha, contador,
   };
 }
 
-function tituloPos(c) {
+function tituloPos(c, conMerma) {
+  const p2 = (n) => String(n).padStart(2, '0');
+  if (c.racks) {
+    const r = c.racks;
+    let t = r.length === 11 ? 'Racks 01–11' : r.length === 1 ? `Rack ${p2(r[0])}` : r.length ? `Racks ${r.map(p2).join(', ')}` : '';
+    if (c.recibo) t = t ? `${t} + Recibo` : 'Recibo';
+    if (c.posDesde || c.posHasta) t += ` · Pos ${p2(c.posDesde || 1)}–${p2(c.posHasta || 99)}`;
+    if (c.nivelDesde || c.nivelHasta) t += ` · Niv ${p2(c.nivelDesde || 1)}–${p2(c.nivelHasta || 99)}`;
+    if (r.includes(11)) t += conMerma ? ' (con merma)' : ' (sin merma)';
+    return t + (c.texto ? ` · "${c.texto}"` : '');
+  }
   if (c.rack) {
     const p2 = (n) => String(n).padStart(2, '0');
     let t = `Rack ${p2(c.rack)}`;
@@ -875,12 +905,24 @@ async function crearDesdeFormulario() {
       const rs = rows.filter(r => r.sku === sku); if (!rs.length) continue;
       cics.push(construirCiclico({ ...base, criterio: { tipo: 'producto', skus: [sku] }, rows: rs, skus: [sku], titulo: N.titulo.trim() || rs[0].descripcion || sku }));
     }
+  } else if (crit.tipo === 'posicion' && crit.racks && N.pos.porRack !== false) {
+    // Un cíclico por rack; Recibo aparte.
+    const g = new Map();
+    rows.forEach(r => { const k = grupoRack(r.ubicacion, S.rules); if (!g.has(k)) g.set(k, []); g.get(k).push(r); });
+    const orden = [...g.keys()].sort((a, b) => (typeof a === 'number' ? a : a === 'R' ? 100 : 200) - (typeof b === 'number' ? b : b === 'R' ? 100 : 200));
+    for (const k of orden) {
+      const rs = g.get(k), skus = [...new Set(rs.map(r => r.sku))];
+      const cr = { ...crit, racks: typeof k === 'number' ? [k] : [], recibo: k === 'R' };
+      const titulo = (N.titulo.trim() ? N.titulo.trim() + ' · ' : '') + (k === 'O' ? 'Otras ubicaciones' : tituloPos(cr, N.merma));
+      cics.push(construirCiclico({ ...base, criterio: cr, rows: rs, skus, titulo }));
+    }
   } else {
     const skus = [...new Set(rows.map(r => r.sku))];
-    const titulo = N.titulo.trim() || (crit.tipo === 'posicion' ? tituloPos(crit) : (skus.length === 1 ? rows[0].descripcion : `${skus.length} productos`));
+    const titulo = N.titulo.trim() || (crit.tipo === 'posicion' ? tituloPos(crit, N.merma) : (skus.length === 1 ? rows[0].descripcion : `${skus.length} productos`));
     cics.push(construirCiclico({ ...base, rows, skus, titulo }));
   }
-  await guardarCiclicosConPlan(cics);
+  // Los cíclicos por rack van fuera del plan: no se ligan a sus conteos.
+  await guardarCiclicosConPlan(cics, (cic) => cic.tipo === 'posicion' ? [] : null);
   if (N.contador.trim() && !(S.aj.contadores || []).includes(N.contador.trim())) {
     await Store.put('ajustes', { ...S.aj, id: 'main', contadores: [...(S.aj.contadores || []), N.contador.trim()] });
   }
@@ -940,7 +982,7 @@ function viewCapturaLista(v) {
   const term = all.filter(c => c.estado === 'terminado' && (!soloHoy || termHoy(c))).slice(0, 40);
   const card = (c) => {
     const p = progreso(c);
-    return `<div class="cic" data-id="${c.id}"><div class="row" style="align-items:center"><div class="t1 grow">${h(c.titulo)}</div><span class="badge ${c.tipo === 'posicion' ? 'b-B' : 'b-A'}">${c.tipo === 'posicion' ? 'Posición' : 'Producto'}</span></div>
+    return `<div class="cic" data-id="${c.id}"><div class="row" style="align-items:center"><div class="t1 grow">${h(c.titulo)}</div><span class="badge ${c.tipo === 'posicion' ? 'b-B' : 'b-A'}">${c.tipo === 'posicion' ? 'Rack' : 'Producto'}</span></div>
       <div class="meta">${fechaLarga(c.fecha)}${c.contador ? ' · ' + h(c.contador) : ''} · ${c.rows.length} tarima(s)${p.extras ? ` · ${p.extras} encontrada(s)` : ''}</div>
       <div class="prog"><i style="width:${p.total ? Math.round(p.done / p.total * 100) : 100}%"></i></div>
       <div class="meta">${p.done}/${p.total} capturadas${c.estado === 'terminado' ? ' · terminado' : ''}</div></div>`;
@@ -1460,7 +1502,7 @@ function viewArchivos(v) {
     </tbody></table></div><div id="fileMsg"></div></div>
 
   <div class="card"><h2>Tu logo</h2><p class="hint">Aparece arriba en la app y en las hojas impresas. Se sincroniza con tu celular.</p>
-    <div class="row" style="align-items:center">${A.logo ? `<img src="${A.logo}" style="height:56px;max-width:220px;object-fit:contain;border:1px solid var(--line);border-radius:8px;padding:4px">` : '<span class="logo-ph">Sin logo</span>'}
+    <div class="row" style="align-items:center">${A.logo ? `<img src="${A.logo}" style="height:56px;max-width:220px;object-fit:contain;border:1px solid var(--line);border-radius:8px;padding:4px">` : `<span class="brandmark" style="border:1px solid var(--line);border-radius:10px;padding:6px 10px">${MARCA(44)}</span><span class="hint" style="margin:0">Se usa tu marca. Si subes otro logo, se muestra ese.</span>`}
     <input type="file" accept="image/*" id="logoIn">${A.logo ? '<button class="btn danger" id="logoDel">Quitar</button>' : ''}</div></div>
 
   <div class="card"><h2>Sincronización</h2>
