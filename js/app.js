@@ -57,7 +57,7 @@ async function boot() {
   S.inv = inv; S.ex = ex; S.mach = mach; S.mov = mov;
   aplicarCampoExistencia();
   recomputeCatalogo();
-  if (mermaFuera()) setTimeout(() => refrescarMermaCiclicos().then(n => { if (n) render(); }).catch(console.error), 1500);
+  if (mermaFuera()) setTimeout(() => refrescarMermaCiclicos().then(n => { if (n) renderSeguro(); }).catch(console.error), 1500);
   Store.onStatus(renderSync);
   $('#syncPill').onclick = syncDialog;
   $('#themeBtn').onclick = cambiarTema; pintarTema(); pintarUsuario();
@@ -74,14 +74,16 @@ async function boot() {
       for (const key of ids) if (k[key]) S[k[key]] = await Store.getFile(key);
       aplicarCampoExistencia(); recomputeCatalogo();
       if (ids.includes('movimientos')) autoMov();
-      clearTimeout(pending); pending = setTimeout(render, 120);
+      clearTimeout(pending); pending = setTimeout(renderSeguro, 120);
       toast('Se actualizaron los archivos cargados desde otro equipo.');
       return;
     }
     if (S.mute) return;
     if (col === 'capturas' && route().name === 'cap-det') { patchCapturas(ids); return; }
-    clearTimeout(pending); pending = setTimeout(render, 120);
+    clearTimeout(pending); pending = setTimeout(renderSeguro, 120);
   });
+  // Lo que llega mientras escribes (comentario, cantidad, búsqueda) se pinta al salir del campo.
+  document.addEventListener('focusout', () => setTimeout(soltarRender, 0));
   window.addEventListener('hashchange', render);
   const autoMov = async () => { if (S.mov?.rows && S.mov.dia === today() && !S._aplicandoMov) { S._aplicandoMov = true; try { await aplicarMovimientos(today()); } finally { S._aplicandoMov = false; } } };
   autoMov();
@@ -89,6 +91,16 @@ async function boot() {
   if (!location.hash) location.hash = isMobile() ? '#captura' : '#plan';
   else render();
 }
+
+// No se vuelve a pintar la pantalla mientras la persona escribe o tiene abierta la edición de una
+// tarima en la captura: se espera a que salga del campo.
+function ocupado() {
+  const a = document.activeElement;
+  if (a && a.matches && a.matches('textarea, select, input:not([type=file]):not([type=checkbox]):not([type=radio]):not([type=button])') && !a.closest('dialog')) return true;
+  return route().name === 'cap-det' && !!document.querySelector('#capRows .cap-com:not([hidden])');
+}
+function renderSeguro() { if (ocupado()) { S._renderPend = true; return; } S._renderPend = false; render(); }
+function soltarRender() { if (S._renderPend && !ocupado()) { S._renderPend = false; render(); } }
 
 function loadAjustes() {
   const a = Store.get('ajustes', 'main');
@@ -1445,7 +1457,7 @@ function bindCard(cic, el) {
       if (cur && cur.estado === 'terminado') await volcarAlPlan(cur);   // si ya estaba terminado, el plan se actualiza
     };
     const next = () => { const n = el.nextElementSibling; if (n && n.classList.contains('cap-row')) n.scrollIntoView({ behavior: 'smooth', block: 'center' }); };
-    const repaint = () => { const c = Store.get('capturas', id); el.outerHTML = capRowHtml(cic, row, c); bindCapRows1(cic, i); };
+    const repaint = () => { const c = Store.get('capturas', id); el.outerHTML = capRowHtml(cic, row, c); bindCapRows1(cic, i); setTimeout(soltarRender, 0); };
     $('[data-a=ok]', el).onclick = async () => {
       await write({ ok: true, estado: 'ok', fisico: row.cantidad ?? 0 });
       repaint(); next();
@@ -1460,7 +1472,7 @@ function bindCard(cic, el) {
     $('[data-a=dif]', el).onclick = () => { const c = Store.get('capturas', id); fis.value = c && c.fisico != null && c.estado === 'dif' ? c.fisico : (row.cantidad ?? ''); abrir(); };
     const ed = $('[data-a=edit]', el);
     if (ed) ed.onclick = () => { const c = Store.get('capturas', id); if (c && c.fisico != null) fis.value = c.fisico; abrir(); };
-    $('[data-a=cancel]', el).onclick = () => { com.hidden = true; };
+    $('[data-a=cancel]', el).onclick = () => { com.hidden = true; soltarRender(); };
     $$('[data-s]', el).forEach(b => b.onclick = () => {
       const d = +b.dataset.s;
       fis.value = d === 0 ? 0 : Math.max(0, num(fis.value) + d);
@@ -1474,7 +1486,9 @@ function bindCard(cic, el) {
       repaint(); next();
     };
     let t = null;
-    obs.oninput = () => { clearTimeout(t); t = setTimeout(async () => { const prev = Store.get('capturas', id); await write({ fisico: prev?.fisico ?? null, ok: prev?.ok }); saved.textContent = 'Comentario guardado'; }, 600); };
+    const guardarObs = async () => { clearTimeout(t); t = null; const prev = Store.get('capturas', id); if ((prev?.obs || '') === obs.value.trim()) return; await write({ fisico: prev?.fisico ?? null, ok: prev?.ok }); saved.textContent = 'Comentario guardado'; };
+    obs.oninput = () => { clearTimeout(t); t = setTimeout(guardarObs, 800); };
+    obs.onblur = () => { if (t) guardarObs(); };
     fis.onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); $('[data-a=guardar]', el).click(); } };
   }
 }
