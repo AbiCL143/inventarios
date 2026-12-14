@@ -642,8 +642,6 @@ table.t tr[hidden]{display:none}
   .cap-act .qty b{font-size:20px}
   .ck{width:50px;height:42px;border-radius:10px}
   .ck .ic{width:24px;height:24px}
-  /* ya capturada: solo el resumen (con Editar), sin los tres botones */
-  .cap-row.has .cap-act{display:none}
   .cap-sum{margin-top:6px;padding:5px 8px}
   .cap-sum .cnt{font-size:17px}
   .cap-sum .btn.sm{padding:4px 10px;min-height:32px}
