@@ -51,6 +51,7 @@
   </aside>
   <main>
     <header class="topbar">
+      <button class="ibtn menu-btn" id="menuBtn" title="Menú" aria-label="Abrir menú" data-ic="menu"></button>
       <button class="ibtn opt" id="compactBtn" title="Contraer menú"></button>
       <div class="crumbs"><span class="root">Inventarios</span><span class="sep">/</span><b id="crumb">Inicio</b></div>
       <span class="sync" id="sync" title="Estado de la sesión"><span class="dot"></span><span id="syncTxt">Conectando…</span></span>
@@ -135,6 +136,7 @@
   }
   const fromHash = () => { const [t, ...sub] = decodeURIComponent(location.hash.slice(1)).split('|'); go(t || 'home', sub.join('|')); };
   window.addEventListener('hashchange', () => { if (arrancado) fromHash(); });
+  $('#menuBtn').onclick = (e) => { e.stopPropagation(); $('#sb').classList.toggle('open'); };
   $('#brand').onclick = (e) => { e.preventDefault(); if (mobile()) $('#sb').classList.toggle('open'); else location.hash = ''; };
   document.addEventListener('click', (e) => {
     const sb = $('#sb');
