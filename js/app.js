@@ -5,7 +5,7 @@
 import { Store } from './store.js';
 import {
   DEFAULT_AJUSTES, makeLocationRules, filtrarInventario, lotesParaSeleccion, construirCatalogo,
-  clasificarABC, asignarDias, evaluar, kpis, diasHabiles, escapeHtml as h, num, fmt, pct, uid,
+  clasificarABC, asignarDias, evaluar, kpis, setBaseDif, diasHabiles, escapeHtml as h, num, fmt, pct, uid,
   today, monthKey, fechaCorta, fechaLarga, nombreMes, normText, grupoRack,
 } from './core.js';
 
@@ -98,7 +98,7 @@ function loadAjustes() {
     d.merma = { ...DEFAULT_AJUSTES.merma, ...(a.merma || {}) };
     d.abc = { A: { ...DEFAULT_AJUSTES.abc.A, ...(a.abc?.A || {}) }, B: { ...DEFAULT_AJUSTES.abc.B, ...(a.abc?.B || {}) }, C: { ...DEFAULT_AJUSTES.abc.C, ...(a.abc?.C || {}) } };
   }
-  S.aj = d; S.rules = makeLocationRules(d);
+  S.aj = d; S.rules = makeLocationRules(d); setBaseDif(d.difBase);
   if (S.nuevo.ciego === null) S.nuevo.ciego = false;
   if (S.nuevo._mermaCampo !== d.campoExistencia) { S.nuevo.merma = (d.campoExistencia || 'almacen') !== 'ok'; S.nuevo._mermaCampo = d.campoExistencia; }
   const slot = $('#logoSlot');
@@ -325,7 +325,7 @@ function viewPlan(v) {
   }
 
   // ---- KPIs ----
-  const k = kpis(conteos, S.aj.abc);
+  const k = kpis(conteos.map(conAuto), S.aj.abc);
   const barra = (n, meta) => `<div class="kbar"><i style="width:${Math.max(0, Math.min(100, (n || 0) * 100))}%"></i>${meta ? `<b style="left:${meta * 100}%"></b>` : ''}</div>`;
   html += `<div class="kcards">
     <div class="kcard"><span class="kic">${IC('box')}</span><div class="kb"><div class="k">Programados</div><div class="v">${k.prog}</div><div class="s">${(plan.catalogo || []).length} SKU en el plan</div></div></div>
@@ -388,7 +388,7 @@ function viewPlan(v) {
       <select id="diaClase" aria-label="Clase"><option value="">Todas las clases</option>${clases.map(x => `<option ${S.diaClase === x ? 'selected' : ''} value="${h(x)}">Clase ${h(x)}</option>`).join('')}</select>
       <select id="diaSt" aria-label="Estatus"><option value="">Todos los estatus</option>${estatusDia.map(x => `<option ${S.diaSt === x ? 'selected' : ''}>${h(x)}</option>`).join('')}</select>
     </div>
-    <div class="tbl-wrap"><table class="t plan"><thead><tr><th>Código</th><th>Producto</th><th>Clase</th><th>Exist. WMS</th><th>${nomCampo()}</th><th>Físico</th><th>Dif.</th><th>% Exact.</th><th>Estatus</th><th class="only-pc">Causa raíz</th><th class="only-pc">Responsable</th><th class="only-pc">Observaciones</th><th class="only-pc">Coincidencia por lote</th><th>Cíclico</th></tr></thead><tbody>
+    <div class="tbl-wrap"><table class="t plan"><thead><tr><th>Código</th><th>Producto</th><th>Clase</th><th>Exist. WMS</th><th>${nomCampo()}</th><th>Físico</th><th title="${S.aj.difBase === 'wms' ? 'Físico − Exist. WMS' : 'Físico − ' + h(nomCampo())}">Dif.</th><th>% Exact.</th><th>Estatus</th><th class="only-pc">Causa raíz</th><th class="only-pc">Responsable</th><th class="only-pc">Observaciones</th><th class="only-pc">Coincidencia por lote</th><th>Cíclico</th></tr></thead><tbody>
     ${lista.map(c => planRowHtml(c, causas, resp)).join('')}
     </tbody></table><div class="empty-f" id="diaVacio" hidden>${IC('search')} Ningún producto coincide con los filtros.</div></div>
     <div class="dia-foot">
@@ -1800,6 +1800,12 @@ function viewArchivos(v) {
     </div>
     <label class="chk" id="aExclMWrap" style="margin-top:10px${A.campoExistencia === 'ok' ? ';opacity:.5' : ''}"><input type="checkbox" id="aExclM" ${A.excluirMermaCaptura ? 'checked' : ''} ${A.campoExistencia === 'ok' ? 'disabled' : ''}> <b>Excluir merma en capturas</b></label>
     <p class="hint" style="margin-top:4px">Solo con Existencia en almacén. Las tarimas de merma no salen para contar en los cíclicos del día, pero sí suman al total (con la cantidad del sistema) y arriba de la captura sigue la leyenda de merma WMS contra existencias.</p>
+    <h3>Comparar diferencias entre</h3>
+    <p class="hint">Con esto se calculan Dif., % Exact., el estatus y la exactitud del Plan (también en el Excel del plan).</p>
+    <div class="row" style="gap:18px">
+      <label class="chk"><input type="radio" name="aDif" value="alm" ${A.difBase !== 'wms' ? 'checked' : ''}> ${h(nomCampo())} vs físico</label>
+      <label class="chk"><input type="radio" name="aDif" value="wms" ${A.difBase === 'wms' ? 'checked' : ''}> Exist. WMS vs físico</label>
+    </div>
     <h3>Clasificación ABC</h3>
     <div class="tbl-wrap" style="max-height:none"><table class="t"><thead><tr><th>Clase</th><th>Corte % acumulado</th><th>Conteos por mes</th><th>Tolerancia</th></tr></thead><tbody>
       ${['A', 'B', 'C'].map(c => `<tr><td><span class="badge b-${c}">${c}</span></td><td><input class="n" type="number" step="0.01" data-abc="${c}.corte" value="${A.abc[c].corte}"></td><td><input class="n" type="number" data-abc="${c}.conteos" value="${A.abc[c].conteos}"></td><td><input class="n" type="number" step="0.001" data-abc="${c}.tolerancia" value="${A.abc[c].tolerancia}"></td></tr>`).join('')}
@@ -1838,6 +1844,7 @@ function viewArchivos(v) {
     a.nombre = $('#aNombre').value.trim();
     a.campoExistencia = ($('input[name=aCampo]:checked') || {}).value || 'almacen';
     a.excluirMermaCaptura = $('#aExclM').checked;
+    a.difBase = ($('input[name=aDif]:checked') || {}).value || 'alm';
     a.festivos = $('#aFest').value.split(',').map(s => s.trim()).filter(s => /^\d{4}-\d{2}-\d{2}$/.test(s));
     a.contadores = $('#aCont').value.split(',').map(s => s.trim()).filter(Boolean);
     await Store.put('ajustes', a);

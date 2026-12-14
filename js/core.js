@@ -62,6 +62,7 @@ export const DEFAULT_AJUSTES = {
   causas: ['Sin diferencia (conteo exacto)', 'Error de captura en WMS', 'Producto mal ubicado', 'Resto sin licencia', 'Salida no registrada', 'Merma o daño no reportado', 'Pendiente de investigar', 'Error de captura en Existencias', 'Otro'],
   responsables: ['Mesa de Control', 'Inventarios', 'Almacén', 'Devoluciones', 'Embarques', 'Planeación'],
   ciegoPorDefecto: false,
+  difBase: 'alm',               // diferencia: 'alm' = existencia (almacén u OK) vs físico · 'wms' = WMS vs físico
   campoExistencia: 'almacen',   // 'almacen' = EXISTENCIA EN ALMACEN · 'ok' = EXISTENCIA OK
   nombre: '',                   // nombre que se muestra arriba si no hay sesión de Google
 };
@@ -222,13 +223,21 @@ export function asignarDias(items, dias, carga) {
 }
 
 // ---------------- Evaluación de un conteo ----------------
+// Contra qué se compara el físico (Ajustes → "Comparar diferencias entre").
+let BASE_DIF = 'alm';
+export function setBaseDif(b) { BASE_DIF = b === 'wms' ? 'wms' : 'alm'; }
+const vacioV = (v) => v === null || v === undefined || v === '';
+export function baseDe(conteo) {
+  return BASE_DIF === 'alm' && !vacioV(conteo.alm) ? conteo.alm : conteo.wms;
+}
+
 export function evaluar(conteo, abc) {
   const tol = (abc[conteo.clase] || abc.C).tolerancia;
   if (conteo.fisico === null || conteo.fisico === undefined || conteo.fisico === '') {
     if (conteo.noRealizable) return { dif: null, exact: null, estatus: 'No realizable (en movimiento)' };
     return { dif: null, exact: null, estatus: conteo.fecha < today() ? 'Vencido' : 'Pendiente' };
   }
-  const wms = num(conteo.wms), fis = num(conteo.fisico);
+  const wms = num(baseDe(conteo)), fis = num(conteo.fisico);
   const dif = fis - wms;
   const exact = wms === 0 ? (fis === 0 ? 1 : 0) : 1 - Math.abs(dif) / wms;
   const estatus = dif === 0 ? 'Exacto' : exact >= 1 - tol ? 'Dentro de tolerancia' : 'Fuera de tolerancia';
@@ -244,7 +253,7 @@ export function kpis(conteos, abc) {
     if (e.estatus === 'Vencido') k.vencidos++;
     if (e.dif === null) continue;
     k.ejec++; pc.ejec++;
-    k.difAbs += Math.abs(e.dif); k.teorico += num(c.wms);
+    k.difAbs += Math.abs(e.dif); k.teorico += num(baseDe(c));
     if (e.estatus === 'Exacto') { k.exactos++; pc.exactos++; }
     else if (e.estatus === 'Dentro de tolerancia') k.dentro++;
     else { k.fuera++; pc.fuera++; }
