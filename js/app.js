@@ -1252,6 +1252,7 @@ function viewCapturaDetalle(v, r) {
       <label class="chk"><input type="checkbox" id="soloPend" ${F.soloPend ? 'checked' : ''}> Pendientes</label></div>
   </div>
   ${leyendaMerma(cic)}
+  ${leyendaMulti(cic)}
   <div id="capRows">${rows.map(row => capRowHtml(cic, row, caps.get(`${cic.id}__${row.i}`))).join('') || (cic.rows.length ? '<p class="hint">Sin renglones con ese filtro.</p>' : '<div class="card empty"><div class="big">' + IC('inbox') + '</div>El sistema no tiene tarimas de este producto fuera de merma y restos.<p class="hint">Si lo encuentras en piso, usa “Agregar producto encontrado”. Si no hay nada, termina el cíclico: contará como 0.</p></div>')}</div>
   ${extras.length ? `<h3>Encontrado en piso (no estaba en el sistema)</h3>${extras.map(x => extraHtml(x)).join('')}` : ''}
   <div class="card" style="margin-top:16px">
@@ -1403,18 +1404,37 @@ function leyendaMerma(cic) {
   return `<div class="merma-leg"><span class="lbl">MERMA</span> WMS = <b>${f(m.wms)}</b> · Existencias = <b>${f(m.ex)}</b> ${estado ? '· ' + estado : ''}${cic.mermaRows?.length ? `<div class="hint" style="margin:2px 0 0">No vas a la merma: sus ${cic.mermaRows.length} tarima(s) (${h(fmt(cic.mermaRows.reduce((s, r) => s + num(r.cantidad), 0), 2))}) se suman al total con la cantidad del sistema.</div>` : cic.includeMerma ? '' : '<div class="hint" style="margin:2px 0 0">Este cíclico no incluye las posiciones de merma.</div>'}</div>`;
 }
 
+// Posiciones de rack (sin merma, recibo ni tránsito) con 3 o más tarimas en el cíclico: se marcan en naranja.
+function multiPos(cic) {
+  if (cic._multi && cic._multiN === cic.rows.length) return cic._multi;
+  const n = new Map();
+  cic.rows.forEach(r => { const u = String(r.ubicacion || '').trim().toUpperCase(); if (!u || /RECIBO|TRANSITO|TRÁNSITO/.test(u) || (S.rules && S.rules.isMerma(u))) return; n.set(u, (n.get(u) || 0) + 1); });
+  const m = new Map([...n].filter(([, k]) => k >= 3));
+  Object.defineProperty(cic, '_multi', { value: m, enumerable: false, configurable: true, writable: true });
+  Object.defineProperty(cic, '_multiN', { value: cic.rows.length, enumerable: false, configurable: true, writable: true });
+  return m;
+}
+function leyendaMulti(cic) {
+  const m = multiPos(cic); if (!m.size) return '';
+  const l = [...m].sort((a, b) => b[1] - a[1]);
+  return `<div class="multi-leg">${IC('alert')}<div><b>${l.length} posición(es) con 3 o más tarimas.</b> Están marcadas en naranja: ${l.slice(0, 6).map(([u, k]) => `${h(u)} (${k})`).join(', ')}${l.length > 6 ? '…' : ''}</div></div>`;
+}
+
 function capRowHtml(cic, row, cap) {
   const has = cap && cap.fisico !== null && cap.fisico !== undefined;
+  const nPos = multiPos(cic).get(String(row.ubicacion || '').trim().toUpperCase()) || 0;
+  const unSku = (cic.skus || []).length === 1;
   const sys = row.cantidad;
   // Tres estados: coincide (palomita), no está (X, físico 0) y diferente (advertencia, se escribe la cantidad)
   const est = !has ? '' : cap.estado || (cap.ok === true || (cap.ok === undefined && sys !== null && num(cap.fisico) === num(sys)) ? 'ok' : num(cap.fisico) === 0 ? 'no' : 'dif');
   const ok = est === 'ok', no = est === 'no', dif = est === 'dif', bad = no || dif;
   const open = cap && cap._open;
-  return `<div class="cap-row ${ok ? 'done' : ''} ${no ? 'miss' : ''} ${dif ? 'diff' : ''}" data-i="${row.i}">
+  return `<div class="cap-row ${ok ? 'done' : ''} ${no ? 'miss' : ''} ${dif ? 'diff' : ''} ${has ? 'has' : ''} ${nPos ? 'multi' : ''}" data-i="${row.i}">
     <div class="qr"><span class="lbl">ID QR</span><b>${h(row.id_qr || '—')}</b></div>
-    <div class="row" style="align-items:baseline;gap:8px;margin-top:4px"><span class="lbl">POSICIÓN</span><div class="ub grow">${h(row.ubicacion || 'Sin posición')}</div><span class="sku">#${row.i + 1}</span></div>
-    <div class="desc">${h(row.descripcion)}</div>
-    <div class="sku">SKU <b>${h(row.sku)}</b> · Lote ${h(row.lote || '—')}</div>
+    <div class="row" style="align-items:baseline;gap:8px;margin-top:2px"><span class="lbl">POSICIÓN</span><div class="ub grow">${h(row.ubicacion || 'Sin posición')}</div><span class="sku">#${row.i + 1}</span></div>
+    ${nPos ? `<div class="multi-tag">${IC('alert')} ${nPos} tarimas en esta posición</div>` : ''}
+    ${unSku ? '' : `<div class="desc">${h(row.descripcion)}</div>`}
+    <div class="sku">${unSku ? '' : `SKU <b>${h(row.sku)}</b> · `}Lote <b>${h(row.lote || '—')}</b></div>
     <div class="cap-act">
       <div class="qty"><span class="lbl">CANTIDAD</span><b>${sys === null ? '—' : h(fmt(sys, 2))}</b></div>
       <button class="ck ok ${ok ? 'on' : ''}" data-a="ok" aria-label="Coincide" title="Coincide">${IC('check')}</button>
@@ -1472,7 +1492,7 @@ function bindCard(cic, el) {
     $('[data-a=dif]', el).onclick = () => { const c = Store.get('capturas', id); fis.value = c && c.fisico != null && c.estado === 'dif' ? c.fisico : (row.cantidad ?? ''); abrir(); };
     const ed = $('[data-a=edit]', el);
     if (ed) ed.onclick = () => { const c = Store.get('capturas', id); if (c && c.fisico != null) fis.value = c.fisico; abrir(); };
-    $('[data-a=cancel]', el).onclick = () => { com.hidden = true; soltarRender(); };
+    $('[data-a=cancel]', el).onclick = () => { com.hidden = true; repaint(); };
     $$('[data-s]', el).forEach(b => b.onclick = () => {
       const d = +b.dataset.s;
       fis.value = d === 0 ? 0 : Math.max(0, num(fis.value) + d);
@@ -1509,7 +1529,8 @@ function patchCapturas(ids) {
     const c = Store.all('capturas', true).find(x => x.id === id);
     if (!c || c.cid !== cic.id) continue;
     if (c.extra || c._del) { needFull = true; continue; }
-    const el = $(`#capRows .cap-row[data-i="${c.i}"]`); if (!el || el.contains(document.activeElement)) continue;
+    const el = $(`#capRows .cap-row[data-i="${c.i}"]`);
+    if (!el || el.contains(document.activeElement) || !$('.cap-com', el).hidden) continue;   // la estás editando: se respeta
     el.outerHTML = capRowHtml(cic, cic.rows[c.i], c); bindCapRows1(cic, c.i);
   }
   updProg(cic);
@@ -1628,16 +1649,28 @@ function leerCodigo(texto = 'Apunta al QR de la tarima o a la etiqueta de la ubi
     catch (e) { toast('No se pudo abrir la cámara: ' + e.message); return resolve(null); }
     const det = new BarcodeDetector();
     const d = document.createElement('dialog');
-    d.innerHTML = `<div class="dh">Escanear</div><div class="db"><video class="scan" autoplay playsinline muted></video><p class="hint">${h(texto)}</p></div><div class="df"><button class="btn">Cerrar</button></div>`;
+    d.innerHTML = `<div class="dh">Escanear</div><div class="db"><div class="scan-box"><video class="scan" autoplay playsinline muted></video><i class="mira"></i></div><p class="hint">${h(texto)} Pon el QR dentro del cuadro; si hay varios, se toma el del centro.</p></div><div class="df"><button class="btn">Cerrar</button></div>`;
     document.body.appendChild(d);
-    let alive = true, val = null;
+    let alive = true, val = null, previo = null, veces = 0;
     const fin = () => { if (!alive) return; alive = false; stream.getTracks().forEach(t => t.stop()); if (d.open) d.close(); d.remove(); resolve(val); };
     $('button', d).onclick = fin; d.onclose = fin;
     const video = $('video', d); video.srcObject = stream;
     d.showModal();
     const loop = async () => {
       if (!alive) return;
-      try { const codes = await det.detect(video); if (codes.length) { val = codes[0].rawValue.trim(); return fin(); } } catch (e) { /* sigue */ }
+      try {
+        const codes = await det.detect(video);
+        if (codes.length) {
+          // con varias etiquetas a la vista se toma la más cercana al centro de la cámara
+          const cx = video.videoWidth / 2, cy = video.videoHeight / 2;
+          const dist = (c) => { const b = c.boundingBox || { x: 0, y: 0, width: 0, height: 0 }; return Math.hypot(b.x + b.width / 2 - cx, b.y + b.height / 2 - cy); };
+          const mejor = codes.slice().sort((a, b) => dist(a) - dist(b))[0];
+          const v = String(mejor.rawValue || '').trim();
+          // se acepta solo si sale igual 3 lecturas seguidas (evita que brinque a una etiqueta vecina)
+          if (v && v === previo) veces++; else { previo = v; veces = 1; }
+          if (v && veces >= 3) { val = v; return fin(); }
+        } else { previo = null; veces = 0; }
+      } catch (e) { /* sigue */ }
       requestAnimationFrame(loop);
     };
     video.onloadedmetadata = loop;
@@ -1650,6 +1683,7 @@ async function escanear(cic) {
   const row = cic.rows.find(r => r.id_qr === val) || cic.rows.find(r => r.ubicacion === val.toUpperCase());
   if (row) {
     S.cap.filtro = row.id_qr === val ? val : row.ubicacion; render();
+    toast('Leí: ' + val, 2500);
     setTimeout(() => { const el = $(`#capRows .cap-row[data-i="${row.i}"]`); el?.scrollIntoView({ block: 'center' }); }, 50);
   } else {
     S.cap.filtro = ''; render();
