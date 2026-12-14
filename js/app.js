@@ -1674,8 +1674,8 @@ function imprimirVarios(cics, enBlanco) {
     return `<div class="${idx < cics.length - 1 ? 'pb' : ''}">
       <div class="ph">${logo}<div><h1>CONTEO CÍCLICO — ${h(cic.titulo)}</h1><div>${cic.tipo === 'posicion' ? 'Por posición' : 'Por producto'}${cic.ciego ? ' · conteo ciego' : ''}</div></div></div>
       <div class="meta"><div>Fecha de conteo: <span>${h(fechaLarga(cic.fecha))}</span></div><div>Contador: <span>${h(cic.contador || '')}</span></div><div>Hora inicio / fin: <span>&nbsp;</span></div></div>
-      <div class="grid"><table><thead><tr><th>#</th><th>Id QR</th><th>Clave</th><th>Descripción</th>${ciego ? '' : '<th>Cantidad</th>'}<th>Lote</th><th>Ubicación</th><th>Físico</th>${ciego ? '' : '<th>Dif.</th>'}<th>Observaciones</th></tr></thead><tbody>
-      ${det.filter(d => !(ciego && d.extra)).map((d, i) => `<tr><td>${i + 1}</td><td>${h(d.id_qr)}</td><td>${h(d.sku)}</td><td>${h(d.descripcion)}</td>${ciego ? '' : `<td class="n">${d.cantidad ?? ''}</td>`}<td>${h(d.lote)}</td><td>${h(d.ubicacion)}</td><td class="n">${ciego ? '' : (d.fisico ?? '')}</td>${ciego ? '' : `<td class="n">${d.fisico === null || d.cantidad === null ? '' : fmt(num(d.fisico) - num(d.cantidad), 2)}</td>`}<td>${ciego ? '' : h(d.obs)}</td></tr>`).join('')}
+      <div class="grid"><table><thead><tr><th>#</th><th>Id QR</th><th>Clave</th><th>Descripción</th><th>Cantidad</th><th>Lote</th><th>Ubicación</th><th>Físico</th>${ciego ? '' : '<th>Dif.</th>'}<th>Observaciones</th></tr></thead><tbody>
+      ${det.filter(d => !(ciego && d.extra)).map((d, i) => `<tr><td>${i + 1}</td><td>${h(d.id_qr)}</td><td>${h(d.sku)}</td><td>${h(d.descripcion)}</td><td class="n">${d.cantidad ?? ''}</td><td>${h(d.lote)}</td><td>${h(d.ubicacion)}</td><td class="n">${ciego ? '' : (d.fisico ?? '')}</td>${ciego ? '' : `<td class="n">${d.fisico === null || d.cantidad === null ? '' : fmt(num(d.fisico) - num(d.cantidad), 2)}</td>`}<td>${ciego ? '' : h(d.obs)}</td></tr>`).join('')}
       ${ciego ? Array.from({ length: 5 }, () => `<tr><td>&nbsp;</td><td></td><td></td><td></td><td></td><td></td><td></td><td></td></tr>`).join('') : `<tr><td colspan="4"><b>TOTAL</b></td><td class="n"><b>${fmt(det.reduce((s, d) => s + num(d.cantidad), 0), 2)}</b></td><td></td><td></td><td class="n"><b>${fmt(det.reduce((s, d) => s + num(d.fisico), 0), 2)}</b></td><td></td><td></td></tr>`}
       </tbody></table>
       ${ciego ? '' : `<table><thead><tr><th>Lote</th><th>Existencia</th><th>WMS</th><th>Físico</th><th>Dif.</th></tr></thead><tbody>
@@ -1689,15 +1689,15 @@ function imprimirVarios(cics, enBlanco) {
 
 function imprimirConteoCiegoDia(lista) {
   if (S.mach?.buf) {
-    // con el formato subido: una hoja con todos los productos del día, sin cantidades del sistema
+    // con el formato subido: una hoja con todos los productos del día, con la cantidad del WMS
     return (async () => {
       try {
         const { generateCiclico } = await import('./excel.js');
         const det = [];
         lista.forEach(c => {
-          const rows = S.inv ? filtrarInventario(S.inv.rows, { tipo: 'producto', skus: [c.sku] }, S.rules, false) : [];
+          const rows = S.inv ? filtrarInventario(S.inv.rows, { tipo: 'producto', skus: [c.sku] }, S.rules, cuentaMerma() && !mermaFuera()) : [];
           if (!rows.length) det.push({ sku: c.sku, descripcion: c.producto, cantidad: null });
-          rows.forEach(r => det.push({ id_qr: r.id_qr || '', sku: c.sku, descripcion: c.producto, cantidad: null, lote: r.lote || '', ubicacion: r.ubicacion || '' }));
+          rows.forEach(r => det.push({ id_qr: r.id_qr || '', sku: c.sku, descripcion: c.producto, cantidad: r.cantidad === '' || r.cantidad == null ? null : num(r.cantidad), lote: r.lote || '', ubicacion: r.ubicacion || '' }));
         });
         const f = lista[0] ? new Date(lista[0].fecha + 'T00:00:00') : new Date();
         const { buffer } = await generateCiclico(await formatoBuf(), 'Conteo ciego', det, [], [], f, '');
@@ -1708,13 +1708,13 @@ function imprimirConteoCiegoDia(lista) {
   const logo = S.aj.logo ? `<img src="${S.aj.logo}">` : '';
   let n = 0;
   const filas = lista.map(c => {
-    const rows = S.inv ? filtrarInventario(S.inv.rows, { tipo: 'producto', skus: [c.sku] }, S.rules, false) : [];
-    const base = (r) => `<tr><td>${++n}</td><td>${h(c.sku)}</td><td>${h(c.producto)}</td><td>${c.clase}</td><td>${h(r?.ubicacion || '')}</td><td>${h(r?.lote || '')}</td><td></td><td></td></tr>`;
+    const rows = S.inv ? filtrarInventario(S.inv.rows, { tipo: 'producto', skus: [c.sku] }, S.rules, cuentaMerma() && !mermaFuera()) : [];
+    const base = (r) => `<tr><td>${++n}</td><td>${h(c.sku)}</td><td>${h(c.producto)}</td><td>${c.clase}</td><td>${h(r?.ubicacion || '')}</td><td>${h(r?.lote || '')}</td><td class="n">${r && r.cantidad !== '' && r.cantidad != null ? h(fmt(num(r.cantidad), 2)) : ''}</td><td></td><td></td></tr>`;
     return rows.length ? rows.map(base).join('') : base(null);
   }).join('');
-  $('#print').innerHTML = `<div class="ph">${logo}<div><h1>HOJA DE CONTEO CÍCLICO — CONTEO CIEGO</h1><div>No se muestra la existencia del sistema. Anota solo lo que encuentres.</div></div></div>
+  $('#print').innerHTML = `<div class="ph">${logo}<div><h1>HOJA DE CONTEO CÍCLICO — CONTEO CIEGO</h1><div>Anota lo que encuentres en Cantidad contada.</div></div></div>
     <div class="meta"><div>Fecha: <span>${lista[0] ? h(fechaLarga(lista[0].fecha)) : ''}</span></div><div>SKU a contar: <span>${lista.length}</span></div><div>Contador: <span>&nbsp;</span></div><div>Hora inicio / fin: <span>&nbsp;</span></div></div>
-    <table><thead><tr><th>#</th><th>Código</th><th>Producto</th><th>Clase</th><th>Ubicación</th><th>Lote</th><th>Cantidad contada</th><th>Observaciones</th></tr></thead><tbody>${filas}</tbody></table>
+    <table><thead><tr><th>#</th><th>Código</th><th>Producto</th><th>Clase</th><th>Ubicación</th><th>Lote</th><th>Cantidad WMS</th><th>Cantidad contada</th><th>Observaciones</th></tr></thead><tbody>${filas}</tbody></table>
     <div class="firmas"><div>Firma contador</div><div>Firma Mesa de Control</div></div>`;
   setTimeout(() => window.print(), 50);
 }
@@ -1728,7 +1728,7 @@ async function formatoBuf() {
 async function machoteXlsx(cic, { enBlanco = false } = {}) {
   const { generateCiclico } = await import('./excel.js');
   let det = datosCiclico(cic);
-  if (enBlanco) det = det.filter(d => !d.extra && !d.merma).map(d => ({ ...d, cantidad: null, fisico: null, obs: '' }));
+  if (enBlanco) det = det.filter(d => !d.extra && !d.merma).map(d => ({ ...d, fisico: null, obs: '' }));
   const loteRows = (cic.lotes || []).map(x => [x.l, x.e]);
   const mermaRows = (cic.mermaLotes || []).map(x => [x.l, x.e]);
   return generateCiclico(await formatoBuf(), cic.titulo, det, loteRows, mermaRows, new Date(cic.fecha + 'T00:00:00'), cic.contador);
