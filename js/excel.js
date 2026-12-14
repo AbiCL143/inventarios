@@ -365,9 +365,24 @@ function formulaOf(cell) {
   return null;
 }
 
+// Las fórmulas compartidas de Excel (una fórmula maestra que se copia a un rango) truenan en ExcelJS
+// cuando se insertan o copian renglones ("Shared Formula master must exist above..."). Antes de tocar
+// el formato se vuelven fórmulas normales, cada celda con su propia fórmula ya trasladada.
+function descompartirFormulas(ws) {
+  const cambios = [];
+  ws.eachRow({ includeEmpty: true }, (row) => row.eachCell({ includeEmpty: true }, (cell) => {
+    const v = cell.value;
+    if (!v || typeof v !== 'object' || !(v.sharedFormula || v.shareType)) return;
+    let f = null; try { f = cell.formula; } catch (e) { f = null; }
+    cambios.push([cell, f || v.formula || null, v.result]);
+  }));
+  cambios.forEach(([cell, f, r]) => { cell.value = f ? { formula: f, result: r } : (r === undefined ? null : r); });
+}
+
 export async function generateCiclico(machoteBuffer, titulo, detailRows, loteRows, mermaRows, fechaConteo, nombreContador) {
   const wb = new ExcelJS.Workbook();
   await wb.xlsx.load(machoteBuffer.slice(0));
+  wb.worksheets.forEach(descompartirFormulas);
   const ws = wb.worksheets[0];
   const fisicoCol = detectFisicoCol(ws);
 
