@@ -57,6 +57,7 @@ async function boot() {
   S.inv = inv; S.ex = ex; S.mach = mach; S.mov = mov;
   aplicarCampoExistencia();
   recomputeCatalogo();
+  setTimeout(() => repararCapturasOk().catch(console.error), 2500);
   if (mermaFuera()) setTimeout(() => refrescarMermaCiclicos().then(n => { if (n) renderSeguro(); }).catch(console.error), 1500);
   Store.onStatus(renderSync);
   $('#syncPill').onclick = syncDialog;
@@ -1163,6 +1164,25 @@ async function refrescarMermaCiclicos() {
   return upd.length + term.length;
 }
 
+// Reparación: cuando se quitaba la merma de un cíclico, la lista se recorría y la palomita (coincide)
+// tomaba la cantidad de otra tarima. Una tarima marcada como "coincide" debe tener su propia cantidad.
+async function repararCapturasOk() {
+  const cics = new Map(Store.all('ciclicos').map(c => [c.id, c]));
+  const fix = [], tocados = new Set();
+  for (const c of Store.all('capturas')) {
+    if (c.extra || c.i == null || c.estado !== 'ok') continue;
+    const cic = cics.get(c.cid); if (!cic) continue;
+    const row = cic.rows.find(r => r.i === c.i); if (!row || row.cantidad == null) continue;
+    if (num(c.fisico) !== num(row.cantidad)) { fix.push({ ...c, fisico: num(row.cantidad), ok: true }); tocados.add(cic.id); }
+  }
+  if (!fix.length) return 0;
+  await Store.putMany('capturas', fix);
+  for (const id of tocados) { const cic = Store.get('ciclicos', id); if (cic && cic.estado === 'terminado') await volcarAlPlan(cic); }
+  renderSeguro();
+  toast(`Se corrigieron ${fix.length} tarima(s) marcadas como "coincide" que tenían la cantidad de otra tarima.`, 6000);
+  return fix.length;
+}
+
 async function crearCiclicosDelDia(lista) {
   if (!S.inv) return toast('Carga el inventario WMS en Archivos para crear los cíclicos.');
   const sinFis = lista.filter(c => vacio(c.fisico));
@@ -1466,7 +1486,9 @@ function bindCapRows(cic) {
 }
 function bindCard(cic, el) {
   {
-    const i = +el.dataset.i, row = cic.rows[i];
+    // i es el número de la tarima, no su lugar en la lista (al quitar la merma la lista se recorre)
+    const i = +el.dataset.i, row = cic.rows.find(r => r.i === i);
+    if (!row) return;
     const com = $('.cap-com', el), fis = $('.fis', el), obs = $('.obs', el), saved = $('.saved', el);
     const id = `${cic.id}__${i}`;
     const write = async (patch) => {
@@ -1531,7 +1553,8 @@ function patchCapturas(ids) {
     if (c.extra || c._del) { needFull = true; continue; }
     const el = $(`#capRows .cap-row[data-i="${c.i}"]`);
     if (!el || el.contains(document.activeElement) || !$('.cap-com', el).hidden) continue;   // la estás editando: se respeta
-    el.outerHTML = capRowHtml(cic, cic.rows[c.i], c); bindCapRows1(cic, c.i);
+    const row = cic.rows.find(r => r.i === c.i); if (!row) continue;
+    el.outerHTML = capRowHtml(cic, row, c); bindCapRows1(cic, c.i);
   }
   updProg(cic);
   if (needFull && !document.activeElement?.matches('input,textarea')) render();
