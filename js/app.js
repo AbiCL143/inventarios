@@ -1720,10 +1720,11 @@ async function escanear(cic) {
 function datosCiclico(cic) {
   const caps = capturasDe(cic.id);
   const byI = new Map(caps.filter(c => !c.extra).map(c => [c.i, c]));
-  const det = cic.rows.map(r => ({ ...r, fisico: byI.get(r.i)?.fisico ?? null, obs: byI.get(r.i)?.obs || '' }));
+  // Con "Excluir merma" tampoco salen las tarimas de merma que ya estaban en el cíclico (aunque se hayan capturado).
+  const sinMerma = mermaFuera() && (cic.origenPlan || !cic.includeMerma) && S.rules;
+  const det = cic.rows.filter(r => !(sinMerma && S.rules.isMerma(r.ubicacion))).map(r => ({ ...r, fisico: byI.get(r.i)?.fisico ?? null, obs: byI.get(r.i)?.obs || '' }));
   caps.filter(c => c.extra).forEach(c => det.push({ id_qr: c.extra.id_qr || '', sku: c.extra.sku, descripcion: c.extra.descripcion, cantidad: null, lote: c.extra.lote, ubicacion: c.extra.ubicacion, fisico: c.fisico, obs: ('Encontrado, no estaba en sistema. ' + (c.obs || '')).trim(), extra: true }));
-  // Merma que no se va a contar: sale con su cantidad del WMS y el físico toma esa misma cantidad.
-  mermaDe(cic).forEach(r => det.push({ ...r, fisico: r.cantidad, obs: 'Merma: no se cuenta, se suma con lo del WMS', merma: true }));
+  // La merma excluida no sale en ningún formato (solo suma en el plan).
   return det;
 }
 
