@@ -1476,13 +1476,14 @@ function capRowHtml(cic, row, cap) {
   </div>`;
 }
 function extraHtml(x) {
-  return `<div class="cap-row done" data-x="${h(x.id)}">${x.extra.id_qr ? `<div class="qr"><span class="lbl">ID QR</span><b>${h(x.extra.id_qr)}</b></div>` : ''}<div class="row"><div class="ub grow">${h(x.extra.ubicacion || 'Sin ubicación')}</div><button class="btn ghost" data-a="delx" aria-label="Eliminar">${IC('trash')}</button></div>
+  return `<div class="cap-row done" data-x="${h(x.id)}">${x.extra.id_qr ? `<div class="qr"><span class="lbl">ID QR</span><b>${h(x.extra.id_qr)}</b></div>` : ''}<div class="row"><div class="ub grow">${h(x.extra.ubicacion || 'Sin ubicación')}</div><button class="btn sm" data-a="edx" aria-label="Editar">${IC('pencil')} Editar</button><button class="btn ghost" data-a="delx" aria-label="Eliminar">${IC('trash')}</button></div>
     <div class="desc">${h(x.extra.descripcion || '')}</div><div class="sku">${h(x.extra.sku)} · Lote <b>${h(x.extra.lote || '—')}</b> · Físico <b>${fmt(x.fisico, 2)}</b>${x.obs ? ' · ' + h(x.obs) : ''}</div></div>`;
 }
 
 function bindCapRows(cic) {
   $$('#capRows .cap-row[data-i]').forEach(el => bindCard(cic, el));
   $$('[data-x] [data-a=delx]').forEach(b => b.onclick = async () => { await Store.del('capturas', b.closest('[data-x]').dataset.x); });
+  $$('[data-x] [data-a=edx]').forEach(b => b.onclick = () => { const c = Store.get('capturas', b.closest('[data-x]').dataset.x); if (c) agregarExtra(cic, '', c); });
 }
 function bindCard(cic, el) {
   {
@@ -1568,13 +1569,14 @@ function buscarQR(qr) {
   return null;
 }
 
-async function agregarExtra(cic, qrInicial = '') {
+async function agregarExtra(cic, qrInicial = '', editar = null) {
   // Productos posibles: primero los del cíclico, luego el resto del catálogo.
   const propios = new Map(cic.rows.map(r => [r.sku, r.descripcion]));
   (cic.skus || []).forEach(s0 => { if (!propios.has(s0)) propios.set(s0, (planDe(cic.mes)?.catalogo || []).find(c => c.sku === s0)?.producto || ''); });
   const otros = new Map();
   (planDe(cic.mes)?.catalogo || []).forEach(c => { if (!propios.has(c.sku)) otros.set(c.sku, c.producto); });
   if (S.inv) skuOptions().forEach(o => { if (!propios.has(o.sku) && !otros.has(o.sku)) otros.set(o.sku, o.desc); });
+  if (editar?.extra?.sku && !propios.has(editar.extra.sku) && !otros.has(editar.extra.sku)) otros.set(editar.extra.sku, editar.extra.descripcion || '');
   const todos = new Map([...propios, ...otros]);
   const fijo = cic.tipo === 'producto' && propios.size === 1 ? [...propios.keys()][0] : null;
   const prodHtml = fijo
@@ -1591,14 +1593,22 @@ async function agregarExtra(cic, qrInicial = '') {
     <label class="field">Lote<input type="text" id="xL" autocapitalize="characters"></label>
     <label class="field">Cantidad física<input type="number" inputmode="decimal" id="xQ"></label>
     <label class="field">Observación<input type="text" id="xO"></label>`;
-  const p = dialog('Agregar producto encontrado', body, [{ label: 'Cancelar' }, {
+  const p = dialog(editar ? 'Editar producto encontrado' : 'Agregar producto encontrado', body, [{ label: 'Cancelar' }, {
     label: 'Guardar', cls: 'pri', onClick: async (d) => {
       const sku = fijo || $('#xS', d).value, q = numOrNull($('#xQ', d).value);
       if (!sku || q === null) { toast(fijo ? 'Escribe la cantidad.' : 'Elige el producto y escribe la cantidad.'); return false; }
-      await Store.put('capturas', { id: `${cic.id}__x${uid()}`, cid: cic.id, i: null, fisico: q, obs: $('#xO', d).value.trim(), extra: { id_qr: $('#xQR', d).value.trim(), sku, descripcion: todos.get(sku) || '', lote: $('#xL', d).value.trim().toUpperCase(), ubicacion: $('#xU', d).value.trim().toUpperCase() }, por: Store.status().user?.name || '', fecha: today() });
+      await Store.put('capturas', { ...(editar || {}), id: editar ? editar.id : `${cic.id}__x${uid()}`, cid: cic.id, i: null, fisico: q, obs: $('#xO', d).value.trim(), extra: { id_qr: $('#xQR', d).value.trim(), sku, descripcion: todos.get(sku) || editar?.extra?.descripcion || '', lote: $('#xL', d).value.trim().toUpperCase(), ubicacion: $('#xU', d).value.trim().toUpperCase() }, por: Store.status().user?.name || editar?.por || '', fecha: editar?.fecha || today() });
+      const cur = Store.get('ciclicos', cic.id);
+      if (cur && cur.estado === 'terminado') await volcarAlPlan(cur);   // si ya estaba terminado, el plan se actualiza
     },
   }]);
   const d = $('#dlg');
+  if (editar) {
+    const x = editar.extra || {};
+    $('#xQR', d).value = x.id_qr || ''; $('#xU', d).value = x.ubicacion || ''; $('#xL', d).value = x.lote || '';
+    $('#xQ', d).value = editar.fisico ?? ''; $('#xO', d).value = editar.obs || '';
+    if (!fijo && $('#xS', d)) $('#xS', d).value = x.sku || '';
+  }
   const aplicarQR = () => {
     const qr = $('#xQR', d).value.trim(); const info = $('#xInfo', d);
     if (!qr) { info.textContent = ''; return; }
