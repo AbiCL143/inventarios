@@ -59,6 +59,7 @@ async function boot() {
   aplicarCampoExistencia();
   recomputeCatalogo();
   setTimeout(() => anotarSinEx().catch(console.error), 4000);
+  [6000, 30000, 120000].forEach(ms => setTimeout(() => regresarMovidos().catch(console.error), ms));
   setTimeout(() => repararCapturasOk().catch(console.error), 2500);
   if (mermaFuera()) setTimeout(() => refrescarMermaCiclicos().then(n => { if (n) renderSeguro(); }).catch(console.error), 1500);
   Store.onStatus(renderSync);
@@ -720,6 +721,7 @@ async function agregarAlDia(mes, fecha) {
 }
 
 const fDMA = (f) => `${f.slice(8, 10)}/${f.slice(5, 7)}/${f.slice(0, 4)}`;
+const VERSION_APP = 45;   // súbela junto con VERSION de sw.js
 const maxDia = () => Math.max(1, Math.round(num(S.aj.maxDia)) || 12);
 // Lo que ya está puesto en el mes: cuántos por día y en qué días está cada producto.
 function yaPuesto(conteos) {
@@ -729,13 +731,22 @@ function yaPuesto(conteos) {
 }
 // Reparte los productos en los días sin pasar del máximo diario: primero todos una vez y
 // después las repeticiones, empezando por los de más rotación.
+// Cuántos por día le tocan al mes: el trabajo total entre los días hábiles (o lo que trae normalmente
+// el Excel). El máximo de Ajustes solo es el tope; no se llenan los días hasta ahí.
+function ritmo(cat, mes) {
+  const n = new Map();
+  if (planDe(mes)?.importado) conteosDe(mes).forEach(c => { if (c.origen === 'importado') n.set(c.fecha, (n.get(c.fecha) || 0) + 1); });
+  const v = [...n.values()].sort((a, b) => a - b);
+  const x = v.length ? v[Math.floor(v.length / 2)] : Math.ceil(cat.reduce((s, c) => s + c.conteosMes, 0) / Math.max(1, habiles(mes).length));
+  return Math.min(maxDia(), Math.max(1, x));
+}
 function repartir(cat, dias, conteos) {
   const { carga, ocupados, ya } = yaPuesto(conteos);
   // Si el mes ya va avanzado, las repeticiones se piden en proporción a los días que quedan: el
   // máximo diario es un tope, no una meta.
   const parte = dias.length ? Math.min(1, dias.length / Math.max(1, habiles(dias[0].slice(0, 7)).length)) : 0;
   const veces = (c) => { const y = ya[c.sku] || 0; return Math.max(y ? 0 : 1, Math.min(c.conteosMes - y, Math.round(c.conteosMes * parte))); };
-  return planificar(cat.map(c => ({ sku: c.sku, ya: ya[c.sku] || 0, veces: veces(c) })), dias, { max: maxDia(), carga, ocupados });
+  return planificar(cat.map(c => ({ sku: c.sku, ya: ya[c.sku] || 0, veces: veces(c) })), dias, { max: dias.length ? ritmo(cat, dias[0].slice(0, 7)) : maxDia(), carga, ocupados });
 }
 // ¿El Kardex cargado cubre el mes anterior al del plan?
 function avisoKardex(mes) {
@@ -768,7 +779,7 @@ function planVacio(mes) {
   const conRot = !!S.kar?.rot, mueven = cat.filter(c => c.rot > 0);
   return `<div class="card"><h2>Generar plan de ${nombreMes(mes)}</h2>
     ${avisoKardex(mes)}
-    <p class="hint">Clasificación ABC por ${conRot ? 'rotación (tarimas que salieron en el Kardex)' : 'existencia'}, solo de productos con existencia: A cuenta ${S.aj.abc.A.conteos} veces al mes, B ${S.aj.abc.B.conteos} y C ${S.aj.abc.C.conteos}. Máximo <b>${maxDia()} cíclicos por día</b>: primero entra cada producto una vez y luego las repeticiones, empezando por los de más rotación.</p>
+    <p class="hint">Clasificación ABC por ${conRot ? 'rotación (tarimas que salieron en el Kardex)' : 'existencia'}, solo de productos con existencia: A cuenta ${S.aj.abc.A.conteos} veces al mes, B ${S.aj.abc.B.conteos} y C ${S.aj.abc.C.conteos}. Los conteos se reparten parejo entre los días del mes, <b>sin llenarlos</b>; ${maxDia()} por día es solo el tope. Primero entra cada producto una vez y luego las repeticiones, empezando por los de más rotación.</p>
     <div class="tiles">
       <div class="tile"><div class="k">SKU</div><div class="v">${cat.length}</div><div class="s">A ${cnt.A} · B ${cnt.B} · C ${cnt.C}</div></div>
       <div class="tile"><div class="k">Conteos</div><div class="v">${total}</div><div class="s">en el mes</div></div>
@@ -776,7 +787,7 @@ function planVacio(mes) {
       <div class="tile"><div class="k">Por día</div><div class="v" id="xDia">${dias.length ? xDia : '—'}</div><div class="s">como máximo</div></div>
     </div>
     ${conRot ? `<p class="hint"><b>Más rotación:</b> ${mueven.slice(0, 5).map(c => `${h(c.producto)} (${fmt(c.rot, 1)} tarimas)`).join(' · ') || '—'}<br><b>Menos rotación:</b> ${cat.length - mueven.length} producto(s) con existencia y sin salidas; se cuentan una vez.</p>` : ''}
-    ${rep.sinLugar.length ? `<div class="msg warn" style="white-space:normal"><b>${rep.sinLugar.length} producto(s) no caben ni una vez</b> con ${maxDia()} por día en ${dias.length} día(s): quedan fuera los de menos rotación. Empieza antes o sube el máximo en Ajustes.</div>` : ''}
+    ${rep.sinLugar.length ? `<div class="msg warn" style="white-space:normal"><b>${rep.sinLugar.length} producto(s) quedan fuera</b>, los de menos rotación: a ${ritmo(cat, mes)} por día no alcanzan ${dias.length} día(s). Puedes agregarlos después al día que quieras.</div>` : ''}
     <div class="row"><label class="field">Empieza el<input type="date" id="desde" value="${desde}" min="${primero}"></label>
     <button class="btn pri big" id="btnGen">Generar plan</button>
     <span class="hint" style="margin:0 4px">o</span>
@@ -822,12 +833,19 @@ function importarPlan(mesSel) {
     const fechaDeDia = new Map(), votos = {};
     res.rows.forEach(r => { if (r.fecha && r.fecha.slice(0, 7) === mes && r.dia > 0) { const k = r.dia + '|' + r.fecha; votos[k] = (votos[k] || 0) + 1; } });
     Object.entries(votos).sort((a, b) => a[1] - b[1]).forEach(([k]) => { const [d, f] = k.split('|'); fechaDeDia.set(+d, f); });
+    // Si el archivo trae completo otro mes, esos renglones no se encajan en este: solo entra lo del plan.
+    const delMes = new Map();
+    res.rows.forEach((r, i) => { if (r.fecha && r.fecha.slice(0, 7) === mes && r.dia > 0) { if (!delMes.has(r.dia)) delMes.set(r.dia, []); delMes.get(r.dia).push(i); } });
+    const anteriores = res.rows.map((r, i) => ({ r, i })).filter(({ r }) => r.dia > 0 && r.fecha && r.fecha.slice(0, 7) < mes);
+    const ajenas = anteriores.filter(({ r, i }) => delMes.has(r.dia) && !delMes.get(r.dia).some(j => Math.abs(j - i) <= 30));
+    const otroMes = new Set((ajenas.length > anteriores.length / 2 ? anteriores : ajenas).map(x => x.r));
     res.rows.forEach(r => {
       if (r.fecha && r.fecha.slice(0, 7) >= mes) return;
-      if (!(r.dia > 0)) return;
+      if (!(r.dia > 0) || otroMes.has(r)) return;
       const f = fechaDeDia.get(r.dia) || habs[r.dia - 1];
       if (f) { r.fecha = f; porDiaN++; }
     });
+    if (otroMes.size) res.rows = res.rows.filter(r => !otroMes.has(r));
     const filasArchivo = res.rows.filter(r => r.fecha && r.fecha.slice(0, 7) === mes);
     // Plan que no empieza el primer día hábil del mes (por ejemplo "Fecha de inicio del ciclo" = lunes 7)
     // o que se pasa al mes siguiente: se puede acomodar por número de Día desde el primer día hábil.
@@ -836,8 +854,9 @@ function importarPlan(mesSel) {
     const alSiguiente = res.rows.filter(r => r.fecha && r.fecha.slice(0, 7) > mes).length;
     const puedeDia = habs.length > 0 && conDia.length > 0 && conDia.length >= res.rows.length * 0.9;
     const difiere = puedeDia && (fechasArch[0] !== habs[0] || alSiguiente > 0);
-    const filasPorDia = !puedeDia ? filasArchivo : res.rows.filter(r => r.dia > 0 || (r.fecha && r.fecha.slice(0, 7) === mes))
-      .map(r => r.dia > 0 ? { ...r, fecha: habs[Math.min(r.dia, habs.length) - 1] } : r);
+    const filasPorDia = !puedeDia ? filasArchivo : res.rows.filter(r => r.dia > 0 ? r.dia <= habs.length : (r.fecha && r.fecha.slice(0, 7) === mes))
+      .map(r => r.dia > 0 ? { ...r, fecha: habs[r.dia - 1] } : r);
+    const sinDia = puedeDia ? conDia.filter(r => r.dia > habs.length).length : 0;   // no hay tantos días hábiles: no se amontonan en el último
     const diaFinal = conDia.reduce((m, r) => Math.max(m, r.dia), 0);
     const fCorta = (d) => d ? new Date(d + 'T00:00:00').toLocaleDateString('es-MX', { weekday: 'long', day: 'numeric', month: 'long' }) : '';
     let porDia = false;
@@ -846,32 +865,29 @@ function importarPlan(mesSel) {
     const skus = new Set(filasArchivo.map(r => r.sku));
     const hechos = filasArchivo.filter(r => r.fisico !== null).length;
     const previo = planDe(mes), previos = conteosDe(mes);
+    // Cuántos productos trae el archivo cada día, para comprobarlo antes de cargar.
+    const porFecha = new Map(); filasArchivo.forEach(r => { if (!porFecha.has(r.fecha)) porFecha.set(r.fecha, new Set()); porFecha.get(r.fecha).add(r.sku); });
+    const cuantos = [...porFecha].sort((a, b) => a[0].localeCompare(b[0])).map(([d, x]) => [d, x.size]);
+    const iguales = new Set(cuantos.map(x => x[1])).size === 1;
+    const txtDias = !cuantos.length ? '' : iguales ? `<b>${cuantos[0][1]} por día</b> en ${cuantos.length} día(s).` : `Por día: ${cuantos.map(([d, n]) => `${+d.slice(8)}: <b>${n}</b>`).join(' · ')}.`;
+    const fest = new Set(festivosDe(+mes.slice(0, 4)));
+    const enFest = cuantos.filter(([d]) => fest.has(d));
     const ok = await dialog('Subir plan mensual', `<p>Archivo <b>${h(f.name)}</b>, hoja "${h(res.hoja)}".</p>
       <p><b>${filasArchivo.length}</b> conteos de <b>${skus.size}</b> SKU para <b>${nombreMes(mes)}</b>${hechos ? `, ${hechos} ya con conteo físico` : ''}.</p>
+      <p>${txtDias} Se carga así, sin completar los días.</p>
+      ${enFest.length ? `<p class="hint">${enFest.map(([d, n]) => `${n} conteo(s) caen el ${fCorta(d)}, que es festivo`).join('; ')}. Se quedan en su fecha.</p>` : ''}
       ${puedeDia ? `<div class="msg ${difiere ? 'warn' : 'info'}"><b>¿Desde qué día empieza el plan?</b>
         <label class="chk" style="margin-top:8px;align-items:flex-start"><input type="radio" name="impModo" value="param" checked> <span><b>Respetar parámetros</b>: usa las fechas del archivo. El Día 1 es el ${h(fCorta(fechasArch[0]))} (según la "Fecha de inicio del ciclo" de la hoja Parámetros)${alSiguiente ? `; ${alSiguiente} conteo(s) caen en el mes siguiente y no entran` : ''}. Entran ${filasArchivo.length} conteos.</span></label>
-        <label class="chk" style="margin-top:6px;align-items:flex-start"><input type="radio" name="impModo" value="dia1"> <span><b>Iniciar desde el día 1</b>: el Día 1 del archivo va al ${h(fCorta(habs[0]))}, el Día 2 al siguiente día hábil, y así hasta el Día ${diaFinal} (${h(fCorta(habs[Math.min(diaFinal, habs.length) - 1]))}). Entran ${filasPorDia.length} conteos.</span></label></div>` : ''}
+        <label class="chk" style="margin-top:6px;align-items:flex-start"><input type="radio" name="impModo" value="dia1"> <span><b>Iniciar desde el día 1</b>: el Día 1 del archivo va al ${h(fCorta(habs[0]))}, el Día 2 al siguiente día hábil, y así hasta el Día ${diaFinal} (${h(fCorta(habs[Math.min(diaFinal, habs.length) - 1]))}). Entran ${filasPorDia.length} conteos.${sinDia ? ` ${sinDia} no entran porque el mes solo tiene ${habs.length} días hábiles.` : ''}</span></label></div>` : ''}
       ${previo ? `<div class="msg info">Ya hay un plan de ${nombreMes(mes)} con ${previos.length} conteos. Se actualiza con el archivo: <b>cada día queda con los conteos del archivo</b> y solo se conservan los que agregaste a mano o como reemplazo. Lo de días pasados que ya tiene físico no se toca, y se conservan cíclicos, capturas y marcas de movimiento de los conteos que siguen en el plan.</div>` : ''}
       ${porDiaN ? `<div class="msg warn">${porDiaN} renglón(es) no tenían fecha de ${nombreMes(mes)} (celda vacía, fórmula sin valor o fecha de otro mes) y se acomodaron por su número de <b>Día</b>.</div>` : ''}
+      ${otroMes.size ? `<p class="hint">${otroMes.size} renglón(es) son de otro mes y no entran.</p>` : ''}
       ${volteadas ? `<p class="hint">${volteadas} fecha(s) escritas como mes/día se leyeron como día/mes.</p>` : ''}
       ${fuera && !puedeDia ? `<p class="hint">Se ignoran ${fuera} renglones de otros meses.</p>` : ''}
       ${res.sinFecha?.length ? `<div class="msg warn">${res.sinFecha.length} renglón(es) con código pero sin fecha ni Día no se pudieron leer (por ejemplo fila ${res.sinFecha[0].fila}${res.sinFecha[0].valor ? `: "${h(res.sinFecha[0].valor)}"` : ''}).</div>` : ''}`,
       [{ label: 'Cancelar', value: false }, { label: 'Usar este plan', cls: 'pri', value: true, onClick: () => { const c = $('input[name=impModo]:checked'); porDia = !!(c && c.value === 'dia1'); } }]);
     if (!ok) return;
     if (porDia) filas = filasPorDia;
-    // Lo pendiente que cae en día festivo pasa al día hábil más cercano con menos carga.
-    const fest = new Set(festivosDe(+mes.slice(0, 4)));
-    const enDia = new Map(); filas.forEach(r => enDia.set(r.fecha, (enDia.get(r.fecha) || 0) + 1));
-    let movidas = 0;
-    filas = filas.map(r => {
-      if (!fest.has(r.fecha) || r.fisico !== null || previos.some(c => c.fecha === r.fecha && c.sku === r.sku && !vacio(c.fisico))) return r;
-      const lejos = (d) => Math.abs(new Date(d) - new Date(r.fecha)) + (d < today() ? 1e12 : 0);
-      const antes = previos.find(c => c.sku === r.sku && c.movidoDe === r.fecha);   // ya se había pasado a otro día: se respeta
-      const d = antes ? antes.fecha : habs.filter(x => (enDia.get(x) || 0) < maxDia() && !filas.some(q => q.fecha === x && q.sku === r.sku)).sort((x, y) => lejos(x) - lejos(y))[0];
-      if (!d) return r;
-      enDia.set(d, (enDia.get(d) || 0) + 1); movidas++;
-      return { ...r, fecha: d, dia: null, sem: null, movidoDe: r.fecha };
-    });
     // Un producto se cuenta una sola vez por día: los renglones repetidos del archivo se juntan.
     const unicas = new Map();
     filas.forEach(r => { const k = `${r.fecha}|${r.sku}`, a = unicas.get(k); if (!a || (a.fisico === null && r.fisico !== null)) unicas.set(k, r); });
@@ -888,7 +904,7 @@ function importarPlan(mesSel) {
         id: `${mes}_${r.sku}_${k[r.sku]}`, mes, fecha: r.fecha, dia: r.dia ?? idx, sem: r.sem ?? Math.ceil(idx / 5),
         sku: r.sku, producto: r.producto || c0?.producto || '', clase: r.clase || c0?.clase || 'C', base: r.base ?? c0?.base ?? null,
         wms: r.wms, fisico: r.fisico, fechaReal: r.fisico !== null ? r.fecha : null,
-        causa: r.causa, responsable: r.responsable, obs: r.obs, origen: 'importado', ciclicoId: null, movidoDe: r.movidoDe || null,
+        causa: r.causa, responsable: r.responsable, obs: r.obs, origen: 'importado', ciclicoId: null,
       };
     });
     const catalogo = [...skus].map(sku => {
@@ -923,7 +939,7 @@ function importarPlan(mesSel) {
       finales.push(m);
     }
     // Lo que estaba en la app y no viene en el archivo se quita; solo se quedan los que agregaste a mano.
-    const quedan = previos.filter(c => !usados.has(c.id) && (['agregado', 'reemplazo'].includes(c.origen) || (c.fecha < hoy && tieneFis(c))));
+    const quedan = previos.filter(c => !usados.has(c.id) && (['agregado', 'reemplazo'].includes(c.origen) || tieneFis(c)));
     const borrar = previos.filter(c => !usados.has(c.id) && !quedan.includes(c));
     // ids únicos para los nuevos
     const ocup = new Set([...finales.filter(c => usados.has(c.id)).map(c => c.id), ...quedan.map(c => c.id)]);
@@ -944,7 +960,7 @@ function importarPlan(mesSel) {
     await Store.put('planes', { id: mes, mes, desde: todos[0], dias: todos, creado: previo?.creado || Date.now(), actualizado: Date.now(), catalogo: catFin, ignorados: previo?.ignorados || [], importado: f.name });
     await Store.putMany('conteos', finales);
     S.mes = mes; S.dia = null;
-    toast(`Plan de ${nombreMes(mes)} cargado: ${finales.length} conteos.${conservados ? ` ${conservados} de días pasados ya contados se dejaron como estaban.` : ''}${repetidas ? ` ${repetidas} renglón(es) repetidos en el mismo día se dejaron una sola vez.` : ''}${movidas ? ` ${movidas} caían en día festivo y se pasaron a otro día.` : ''}`, 5000);
+    toast(`Plan de ${nombreMes(mes)} cargado: ${finales.length} conteos.${conservados ? ` ${conservados} de días pasados ya contados se dejaron como estaban.` : ''}${repetidas ? ` ${repetidas} renglón(es) repetidos en el mismo día se dejaron una sola vez.` : ''}`, 5000);
     render();
   };
   inp.click();
@@ -962,7 +978,7 @@ const generarPlan = (mes, desde) => unaVez(async () => {
   const plan = { id: mes, mes, desde, dias: todos, creado: Date.now(), catalogo: cat.filter(c => !fuera.has(c.sku)).map(slimCat), ignorados: [], kardex: S.kar?.nombre || null };
   await Store.putMany('conteos', conteos);
   await Store.put('planes', plan);
-  toast(`Plan generado: ${conteos.length} conteos, máximo ${maxDia()} por día.${sinLugar.length ? ` ${sinLugar.length} producto(s) no cupieron.` : ''}`, 5000);
+  toast(`Plan generado: ${conteos.length} conteos repartidos en ${dias.length} día(s).${sinLugar.length ? ` ${sinLugar.length} producto(s) quedaron fuera.` : ''}`, 5000);
 });
 const slimCat = (c) => ({ rot: c.rot ?? null, sku: c.sku, producto: c.producto, base: c.base, clase: c.clase, rank: c.rank, part: c.part, acum: c.acum, conteosMes: c.conteosMes });
 
@@ -999,13 +1015,22 @@ async function agregarNuevos(mes, pedidos) {
   if (!nuevos.length) return;
   const dias = diasRestantes(plan);
   if (!dias.length) return toast('Ya no quedan días hábiles en el plan de este mes.');
-  const { asign, sinLugar } = repartir(nuevos, dias, conteosDe(mes));
-  const fuera = new Set(sinLugar), entran = nuevos.filter(c => !fuera.has(c.sku));
+  let elige = [];
+  const p = dialog('Agregar productos al plan', `<p style="margin:0">Marca los que quieras. Cada uno entra <b>una vez</b>, en el día con menos cíclicos.</p>
+    <label class="chk"><input type="checkbox" id="anTodos"> <b>Marcar todos (${nuevos.length})</b></label>
+    <div id="anLista" style="max-height:48vh;overflow:auto">${nuevos.map(c => `<label class="chk"><input type="checkbox" data-an="${h(c.sku)}"> <span>${h(c.producto)} <span class="hint">${h(c.sku)}</span></span></label>`).join('')}</div>`,
+    [{ label: 'Cancelar' }, { label: 'Agregar', cls: 'pri', value: true, onClick: (d) => { elige = $$('[data-an]', d).filter(x => x.checked).map(x => x.dataset.an); if (!elige.length) { toast('Marca al menos un producto.'); return false; } } }]);
+  $('#anTodos').onchange = (e) => $$('#anLista [data-an]').forEach(x => { x.checked = e.target.checked; });
+  if (!(await p)) return;
+  const ahora = conteosDe(mes), puesto = yaPuesto(ahora), van = nuevos.filter(c => elige.includes(c.sku) && !puesto.ya[c.sku]);
+  if (!van.length) return toast('Esos productos ya están en el plan.');
+  const { asign, sinLugar } = planificar(van.map(c => ({ sku: c.sku, ya: 0, veces: 1 })), dias, { max: maxDia(), carga: puesto.carga, ocupados: puesto.ocupados });
+  const fuera = new Set(sinLugar), entran = van.filter(c => !fuera.has(c.sku));
   if (!entran.length) return toast(`Los días que faltan ya tienen ${maxDia()} cíclicos o más, que es el máximo. No se agregó ninguno.`, 6000);
-  const conteos = conteosDesdeAsignacion(mes, asign, plan.dias, maxK(mes), 'nuevo');
+  const conteos = conteosDesdeAsignacion(mes, asign, plan.dias, maxK(mes), 'agregado');
   await Store.putMany('conteos', conteos);
-  await Store.put('planes', { ...plan, catalogo: [...plan.catalogo, ...entran.map(slimCat)] });
-  toast(`${entran.length} producto(s) agregados en ${conteos.length} conteos, solo en los días que faltan.${sinLugar.length ? ` ${sinLugar.length} no cupieron: el máximo es ${maxDia()} por día.` : ''}`, 6000);
+  await Store.put('planes', { ...planDe(mes), catalogo: [...planDe(mes).catalogo, ...entran.map(slimCat)] });
+  toast(`${entran.length} producto(s) agregados al plan, una vez cada uno.${sinLugar.length ? ` ${sinLugar.length} no cupieron: el máximo es ${maxDia()} por día.` : ''}`, 6000);
 }
 
 // Pendientes de hoy en adelante sin existencias que todavía no tienen reemplazo.
@@ -1076,7 +1101,7 @@ async function repartirDeNuevo(mes) {
   const hecho = (c) => c.fisico !== null && c.fisico !== undefined && c.fisico !== '';
   const borrar = conteos.filter(c => !hecho(c) && c.fecha >= t && !conCic(c) && !['agregado', 'reemplazo'].includes(c.origen));
   const ok = await confirmar('Volver a repartir lo pendiente',
-    `<p>Se reacomodan solo los conteos <b>pendientes de hoy en adelante</b> (${borrar.length}), con el catálogo y la clasificación actuales${S.kar?.rot ? ' (rotación del Kardex)' : ''}, con ${maxDia()} por día solo como tope.</p>
+    `<p>Se reacomodan solo los conteos <b>pendientes de hoy en adelante</b> (${borrar.length}), con el catálogo y la clasificación actuales${S.kar?.rot ? ' (rotación del Kardex)' : ''}, a unos ${ritmo(S.catalogo, mes)} por día.</p>
      <p>No se toca nada de lo ya contado, ni los días pasados, ni los conteos que ya tienen un cíclico abierto.</p>${plan.importado ? '<div class="msg warn" style="white-space:normal">Este plan viene de tu Excel. Esto cambia lo pendiente por el reparto de la app: entran todos los productos con existencia, no solo los de tu archivo.</div>' : ''}`, 'Volver a repartir');
   if (!ok) return;
   const quedan = conteos.filter(c => !borrar.includes(c));
@@ -1086,7 +1111,7 @@ async function repartirDeNuevo(mes) {
   await Store.putMany('conteos', nuevos);
   const enCat = new Set([...plan.catalogo.map(c => c.sku), ...sinLugar]);
   await Store.put('planes', { ...plan, catalogo: [...plan.catalogo, ...S.catalogo.filter(c => !enCat.has(c.sku)).map(slimCat)] });
-  toast(`Listo: ${borrar.length} pendientes reacomodados como ${nuevos.length} conteos, máximo ${maxDia()} por día.${sinLugar.length ? ` ${sinLugar.length} producto(s) no cupieron.` : ''}`, 5000);
+  toast(`Listo: ${borrar.length} pendientes reacomodados como ${nuevos.length} conteos.${sinLugar.length ? ` ${sinLugar.length} producto(s) quedaron fuera.` : ''}`, 5000);
 }
 
 async function exportarPlanXlsx(mes) {
@@ -1395,6 +1420,38 @@ async function repararCapturasOk() {
   renderSeguro();
   toast(`Se corrigieron ${fix.length} tarima(s) marcadas como "coincide" que tenían la cantidad de otra tarima.`, 6000);
   return fix.length;
+}
+
+// La versión 44 pasaba lo de un día festivo a otros días hasta llenarlos. Lo que siga sin capturar
+// regresa a la fecha que trae el Excel; lo ya capturado se queda donde se contó.
+async function regresarMovidos() {
+  const l = Store.all('conteos').filter(c => c.movidoDe && vacio(c.fisico));
+  if (!l.length || S._regresando) return 0;
+  S._regresando = true;
+  try {
+    const conCap = cidsConCaptura();
+    const v = await soloSinCapturar(l.map(c => c.ciclicoId).filter(Boolean), l.map(c => c.id));
+    if (!v) return null;   // sin internet: se intenta otra vez más tarde
+    const van = l.map(c => Store.get('conteos', c.id)).filter(c => c && c.movidoDe && vacio(c.fisico) && v.conteos.has(c.id)
+      && (!c.ciclicoId || (v.cics.has(c.ciclicoId) && !conCap.has(c.ciclicoId) && Store.get('ciclicos', c.ciclicoId)?.estado !== 'terminado')));
+    if (!van.length) return 0;
+    const cics = [...new Set(van.map(c => c.ciclicoId).filter(id => id && Store.get('ciclicos', id)))];
+    const yaAhi = (c) => conteosDe(c.mes).some(x => x.id !== c.id && x.fecha === c.movidoDe && x.sku === c.sku);
+    const sobran = van.filter(yaAhi);
+    for (const mes of new Set(van.map(c => c.mes))) {
+      const plan = planDe(mes), dias = [...new Set([...(plan?.dias || []), ...van.filter(c => c.mes === mes).map(c => c.movidoDe)])].sort();
+      if (plan && dias.length !== plan.dias.length) await Store.put('planes', { ...plan, dias });
+      await Store.putMany('conteos', van.filter(c => c.mes === mes && !sobran.includes(c)).map(c => {
+        const i = dias.indexOf(c.movidoDe) + 1;
+        return { ...c, fecha: c.movidoDe, movidoDe: null, ciclicoId: null, sinExist: null, dia: i, sem: Math.ceil(i / 5) };
+      }));
+    }
+    if (sobran.length) await Store.delMany('conteos', sobran.map(c => c.id));
+    if (cics.length) await Store.delMany('ciclicos', cics);
+    renderSeguro();
+    toast(`${van.length} conteo(s) que se habían pasado a otro día regresaron a la fecha de tu Excel.`, 6000);
+    return van.length;
+  } finally { S._regresando = false; }
 }
 
 // Evita que un doble clic haga dos veces lo mismo.
@@ -2286,7 +2343,7 @@ function viewArchivos(v) {
       : `<p class="msg warn">Firebase todavía no está configurado: los datos se guardan solo en este navegador. Sigue <b>LEEME-firebase.md</b> (10 minutos, gratis).</p>`}
   </div>
 
-  <div class="card"><h2>Ajustes</h2>
+  <div class="card"><h2>Ajustes</h2><p class="hint">Versión ${VERSION_APP} de la app.</p>
     <h3>Rango de merma a excluir</h3>
     <div class="row">${['rack', 'posDesde', 'posHasta', 'nivelDesde', 'nivelHasta'].map(k => `<label class="field">${{ rack: 'Rack', posDesde: 'Posición desde', posHasta: 'hasta', nivelDesde: 'Nivel desde', nivelHasta: 'hasta' }[k]}<input class="sm" type="number" data-m="${k}" value="${A.merma[k]}"></label>`).join('')}
       <label class="field grow">Ubicaciones exactas de merma<input type="text" id="mExact" value="${h((A.merma.exactas || []).join(', '))}"></label></div>
@@ -2311,10 +2368,10 @@ function viewArchivos(v) {
       ${['A', 'B', 'C'].map(c => `<tr><td><span class="badge b-${c}">${c}</span></td><td><input class="n" type="number" step="0.01" data-abc="${c}.corte" value="${A.abc[c].corte}"></td><td><input class="n" type="number" data-abc="${c}.conteos" value="${A.abc[c].conteos}"></td><td><input class="n" type="number" step="0.001" data-abc="${c}.tolerancia" value="${A.abc[c].tolerancia}"></td></tr>`).join('')}
     </tbody></table></div>
     <h3>Días festivos</h3>
-    <p class="hint">Se cuenta de lunes a viernes. Los festivos oficiales ya vienen marcados y no llevan cíclicos; quita la palomita si ese día sí trabajan.</p>
+    <p class="hint">Se cuenta de lunes a viernes. Los festivos oficiales ya vienen marcados y la app no les pone cíclicos (tu Excel se respeta tal cual); quita la palomita si ese día sí trabajan.</p>
     <div class="row" style="gap:6px 18px">${[0, 1].flatMap(n => festivosMx(new Date().getFullYear() + n)).filter(f => f.fecha >= today()).map(f => `<label class="chk"><input type="checkbox" data-fest="${f.fecha}" ${(A.festivosNo || []).includes(f.fecha) ? '' : 'checked'}> ${h(fechaLarga(f.fecha))} ${f.fecha.slice(0, 4)} · ${h(f.nombre)}</label>`).join('')}</div>
     <div class="row" style="margin-top:12px">
-      <label class="field">Máximo de cíclicos por día<input class="sm" type="number" min="1" id="aMax" value="${maxDia()}"></label>
+      <label class="field">Tope de cíclicos por día<input class="sm" type="number" min="1" id="aMax" value="${maxDia()}"></label>
       <label class="chk"><input type="checkbox" id="aSab" ${A.sabados ? 'checked' : ''}> Contar también sábados</label>
     </div>
     <div class="row" style="margin-top:12px">
