@@ -57,6 +57,7 @@ export const DEFAULT_AJUSTES = {
     C: { corte: 1.00, conteos: 1, tolerancia: 0.01 },
   },
   sabados: false,
+  maxDia: 12,                 // máximo de cíclicos por día al generar el plan
   festivos: [],
   contadores: [],
   causas: ['Sin diferencia (conteo exacto)', 'Error de captura en WMS', 'Producto mal ubicado', 'Resto sin licencia', 'Salida no registrada', 'Merma o daño no reportado', 'Pendiente de investigar', 'Error de captura en Existencias', 'Otro'],
@@ -189,40 +190,53 @@ export function construirCatalogo({ loteIndex, inventario }) {
   return [...map.values()].filter(c => c.base > 0);
 }
 
-export function clasificarABC(items, abc) {
-  const tot = items.reduce((s, c) => s + c.base, 0) || 1;
-  const sorted = [...items].sort((a, b) => b.base - a.base);
+// valor: con qué se ordena y clasifica (existencia, o rotación si hay Kardex).
+export function clasificarABC(items, abc, valor = (c) => c.base) {
+  const tot = items.reduce((s, c) => s + valor(c), 0) || 1;
+  const sorted = [...items].sort((a, b) => valor(b) - valor(a) || b.base - a.base);
   let acum = 0;
   return sorted.map((c, i) => {
-    acum += c.base / tot;
+    acum += valor(c) / tot;
     // igual que el Excel: % acumulado <= corte A → A; <= corte B → B; resto C
     const clase = acum <= abc.A.corte + 1e-9 ? 'A' : acum <= abc.B.corte + 1e-9 ? 'B' : 'C';
-    return { ...c, rank: i + 1, part: c.base / tot, acum, clase, conteosMes: abc[clase].conteos };
+    return { ...c, rank: i + 1, part: valor(c) / tot, acum, clase, conteosMes: abc[clase].conteos };
   });
 }
 
 // ---------------- Asignación de días ----------------
-// items: [{sku, veces}], dias: ['YYYY-MM-DD'...], carga: Map(fecha->n)
-// Reparte cada SKU de forma pareja en el mes y elige el desfase con menor carga.
-// ocupados (opcional): Map(sku -> Set(fechas)) donde ya hay conteo; esos días no se repiten.
-export function asignarDias(items, todos, carga, ocupados = null) {
-  const res = [];
-  for (const it of items) {
-    const oc = ocupados && ocupados.get(it.sku);
-    const dias = oc ? todos.filter(d => !oc.has(d)) : todos;
-    const n = dias.length;
-    if (!n) continue;
-    const f = Math.max(1, Math.min(it.veces, n));
-    const win = n / f;
-    let best = null, bestLoad = Infinity;
-    for (let o = 0; o < Math.max(1, Math.floor(win)); o++) {
-      const idx = []; let load = 0;
-      for (let k = 0; k < f; k++) { const i = Math.min(n - 1, Math.floor(o + k * win)); idx.push(i); load += (carga.get(dias[i]) || 0); }
-      if (load < bestLoad) { bestLoad = load; best = idx; }
-    }
-    for (const i of best) { const d = dias[i]; carga.set(d, (carga.get(d) || 0) + 1); res.push({ sku: it.sku, fecha: d }); }
+// items (en orden de prioridad): [{ sku, veces, ya }], donde `ya` son los conteos que ya tiene en el mes.
+// Nunca pasa de `max` por día ni repite un producto el mismo día. Primero todos los productos una vez,
+// luego las repeticiones por prioridad. Cada producto se reparte parejo en el mes.
+// Regresa { asign: [{sku, fecha}], sinLugar: [sku que no cupo ni una vez] }.
+export function planificar(items, dias, { max, carga = new Map(), ocupados = new Map() }) {
+  const n = dias.length, asign = [], load = new Map(dias.map(d => [d, carga.get(d) || 0]));
+  let cupo = dias.reduce((s, d) => s + Math.max(0, max - load.get(d)), 0);
+  const libres = (it) => { const o = ocupados.get(it.sku); return o ? dias.filter(d => !o.has(d)).length : n; };
+  const da = new Map(items.map(it => [it, 0])), tope = Math.max(0, ...items.map(it => (it.ya || 0) + it.veces));
+  for (let r = 1; r <= tope && cupo > 0; r++) for (const it of items) {
+    if (cupo <= 0) break;
+    const ya = it.ya || 0;
+    if (r <= ya || r > ya + it.veces || da.get(it) >= libres(it)) continue;
+    da.set(it, da.get(it) + 1); cupo--;
   }
-  return res;
+  const puestos = new Set();
+  for (const it of [...items].sort((a, b) => da.get(b) - da.get(a))) {
+    const f = da.get(it), usados = new Set(ocupados.get(it.sku) || []);
+    for (let j = 0; j < f; j++) {
+      const ini = j * n / f, fin = (j + 1) * n / f, centro = (ini + fin - 1) / 2;
+      let best = -1, bestV = null;
+      for (let i = 0; i < n; i++) {
+        if (load.get(dias[i]) >= max || usados.has(dias[i])) continue;
+        const dentro = i >= Math.floor(ini) && i < Math.max(Math.floor(ini) + 1, Math.floor(fin));
+        const v = [dentro ? 0 : 1, dentro ? load.get(dias[i]) : Math.abs(i - centro), Math.abs(i - centro)];
+        if (!bestV || v[0] < bestV[0] || (v[0] === bestV[0] && (v[1] < bestV[1] || (v[1] === bestV[1] && v[2] < bestV[2])))) { best = i; bestV = v; }
+      }
+      if (best < 0) break;
+      const d = dias[best];
+      usados.add(d); load.set(d, load.get(d) + 1); asign.push({ sku: it.sku, fecha: d }); puestos.add(it.sku);
+    }
+  }
+  return { asign, sinLugar: items.filter(it => it.veces > 0 && !(it.ya > 0) && !puestos.has(it.sku)).map(it => it.sku) };
 }
 
 // ---------------- Evaluación de un conteo ----------------

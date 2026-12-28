@@ -212,6 +212,37 @@ export async function readMovimientosWorkbook(buffer) {
   throw new Error('No encontré una hoja con la columna SKU.');
 }
 
+// Lee las salidas del Kardex: hojas con Código/SKU y Piezas cuyo "Tipo Movimiento" (o el nombre de la
+// hoja, si no trae esa columna) sea salida. Regresa { salidas: [{sku, piezas, tarimas}], desde, hasta }.
+export async function readKardexWorkbook(buffer) {
+  const X = window.XLSX;
+  if (!X) throw new Error('No cargó la librería SheetJS');
+  const norm = (v) => normText(v).replace(/\s+/g, ' ');
+  const wb = X.read(buffer, { type: 'array', dense: true, cellFormula: false, cellHTML: false, cellText: false, cellDates: false });
+  const n = (v) => typeof v === 'number' && Number.isFinite(v) ? v : (parseFloat(String(v ?? '').replace(/,/g, '')) || 0);
+  const salidas = []; let desde = null, hasta = null;
+  for (const name of wb.SheetNames) {
+    const rows = X.utils.sheet_to_json(wb.Sheets[name], { header: 1, raw: true, defval: null, blankrows: false });
+    const hi = rows.slice(0, 20).findIndex(r => r && r.some(c => /^(codigo|sku)$/.test(norm(c))) && r.some(c => /^(piezas|cantidad)$/.test(norm(c))));
+    if (hi < 0) continue;
+    const hv = Array.from(rows[hi], norm), col = (re) => { const i = hv.findIndex(t => re.test(t)); return i >= 0 ? i : null; };
+    const cS = col(/^(codigo|sku)$/), cP = col(/^(piezas|cantidad)$/), cT = col(/^tipo/), cF = col(/^fecha/), cTar = col(/^tarimas$/), cArm = col(/^armado$/);
+    if (cT === null && !/salida/.test(norm(name))) continue;
+    for (let i = hi + 1; i < rows.length; i++) {
+      const r = rows[i]; if (!r) continue;
+      const sku = String(r[cS] ?? '').trim(); if (!sku) continue;
+      if (cT !== null && !/^salida/.test(norm(r[cT]))) continue;
+      const piezas = Math.abs(n(r[cP])), arm = cArm !== null ? n(r[cArm]) : 0;
+      const tar = cTar !== null && n(r[cTar]) ? Math.abs(n(r[cTar])) : arm > 0 ? piezas / arm : piezas / 40;
+      salidas.push({ sku, piezas, tarimas: tar });
+      const f = cF !== null ? r[cF] : null;
+      if (typeof f === 'number' && f > 40000 && f < 60000) { const d = new Date(Math.round((f - 25569) * 864e5)).toISOString().slice(0, 10); if (!desde || d < desde) desde = d; if (!hasta || d > hasta) hasta = d; }
+    }
+  }
+  if (!salidas.length) throw new Error('No encontré salidas. Necesito una hoja con Código, Piezas y Tipo Movimiento = SALIDA.');
+  return { salidas, desde, hasta };
+}
+
 // Arma los índices que usa el resto de la app según la existencia elegida en Ajustes.
 export function indicesExistencias(lotes, campo = 'almacen') {
   const loteIndex = {}, loteIndexMerma = {};

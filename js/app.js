@@ -5,7 +5,7 @@
 import { Store } from './store.js';
 import {
   DEFAULT_AJUSTES, makeLocationRules, filtrarInventario, lotesParaSeleccion, construirCatalogo,
-  clasificarABC, asignarDias, evaluar, kpis, setBaseDif, diasHabiles, escapeHtml as h, num, fmt, pct, uid,
+  clasificarABC, planificar, evaluar, kpis, setBaseDif, diasHabiles, escapeHtml as h, num, fmt, pct, uid,
   today, monthKey, fechaCorta, fechaLarga, nombreMes, normText, grupoRack,
 } from './core.js';
 
@@ -53,8 +53,8 @@ const statusCls = (e) => e === 'Sin existencias' ? 'st-No' : 'st-' + (e || 'Pend
 async function boot() {
   await Store.init();
   loadAjustes();
-  const [inv, ex, mach, mov] = await Promise.all([Store.getFile('inventario'), Store.getFile('existencias'), Store.getFile('machote'), Store.getFile('movimientos')]);
-  S.inv = inv; S.ex = ex; S.mach = mach; S.mov = mov;
+  const [inv, ex, mach, mov, kar] = await Promise.all([Store.getFile('inventario'), Store.getFile('existencias'), Store.getFile('machote'), Store.getFile('movimientos'), Store.getFile('kardex')]);
+  S.inv = inv; S.ex = ex; S.mach = mach; S.mov = mov; S.kar = kar;
   aplicarCampoExistencia();
   recomputeCatalogo();
   setTimeout(() => repararCapturasOk().catch(console.error), 2500);
@@ -71,7 +71,7 @@ async function boot() {
     if (col === 'archivos') return;   // partes de archivos: se avisan como 'files' cuando están completos
     if (col === 'files' && remote) {
       // llegó un archivo cargado en otro equipo o por otra cuenta
-      const k = { inventario: 'inv', existencias: 'ex', machote: 'mach', movimientos: 'mov', formato: 'fmt' };
+      const k = { inventario: 'inv', existencias: 'ex', machote: 'mach', movimientos: 'mov', formato: 'fmt', kardex: 'kar' };
       for (const key of ids) if (k[key]) S[k[key]] = await Store.getFile(key);
       aplicarCampoExistencia(); recomputeCatalogo();
       if (ids.includes('movimientos')) autoMov();
@@ -242,7 +242,11 @@ function resumenMerma(skus) {
 
 function recomputeCatalogo() {
   // Lo que solo tiene merma no entra al plan: no hay nada que contar.
-  S.catalogo = clasificarABC(construirCatalogo({ loteIndex: S.ex?.loteIndex, inventario: S.inv?.rows }).filter(c => !sinExistencia(c.sku)), S.aj.abc);
+  const items = construirCatalogo({ loteIndex: S.ex?.loteIndex, inventario: S.inv?.rows }).filter(c => !sinExistencia(c.sku));
+  // Con el Kardex cargado la clase sale de la rotación (tarimas que salieron); sin él, de la existencia.
+  const rot = S.kar?.rot;
+  if (rot) items.forEach(c => { c.rot = rot[claveSku(c.sku)]?.tar || 0; });
+  S.catalogo = clasificarABC(items, S.aj.abc, rot ? (c) => c.rot : undefined);
 }
 
 function route() {
@@ -647,12 +651,14 @@ async function quitarMovimientos(lista) {
 }
 
 // ---- Agregar productos al día (adelantar uno de otro día o uno extra) ----
+// Lo que se agrega al día queda en el plan y, si ya se está capturando ese día, también en Captura.
 async function agregarAlDia(mes, fecha) {
-  const plan = planDe(mes); if (!plan || !fecha) return;
+  if (!fecha) return;
+  const plan = planDe(mes) || { catalogo: [], dias: diasHabiles(mes, { sabados: S.aj.sabados, festivos: S.aj.festivos }), _no: true };
   const opts = new Map();
   (plan.catalogo || []).forEach(c => opts.set(c.sku, c));
   S.catalogo.forEach(c => { if (!opts.has(c.sku)) opts.set(c.sku, c); });
-  const sel = [];
+  const sel = []; let agregados = [];
   const body = `<p class="hint" style="margin:0">Busca el producto. Si tiene un conteo pendiente otro día del mes, se adelanta a este día; si no, se agrega como conteo extra.</p>
     <div class="row" style="gap:6px;flex-wrap:nowrap"><input type="search" id="adBus" list="dlAd" class="grow" placeholder="SKU o producto" style="min-width:0"><button class="btn" id="adAdd" type="button">Agregar</button></div>
     <datalist id="dlAd">${[...opts.values()].map(c => `<option value="${h(c.sku)}">${h(c.producto)}</option>`).join('')}</datalist>
@@ -677,10 +683,12 @@ async function agregarAlDia(mes, fecha) {
       const yaEsta = new Set(conteosDe(mes).filter(c => c.fecha === fecha).map(c => c.sku));
       for (let i = out.length - 1; i >= 0; i--) if (yaEsta.has(out[i].sku)) out.splice(i, 1);
       await Store.putMany('conteos', out);
-      if (sel.some(x => !(plan.catalogo || []).some(c => c.sku === x.sku))) {
+      if (!plan._no && sel.some(x => !(plan.catalogo || []).some(c => c.sku === x.sku))) {
         await Store.put('planes', { ...plan, catalogo: [...plan.catalogo, ...sel.filter(x => !plan.catalogo.some(c => c.sku === x.sku)).map(x => slimCat(opts.get(x.sku)))] });
       }
-      toast(`${out.length} producto(s) agregados al día.`);
+      agregados = out.map(c => c.id);
+      const n = conteosDe(mes).filter(c => c.fecha === fecha).length;
+      toast(`${out.length} producto(s) agregados al día.${n > maxDia() ? ` Con estos son ${n}; el máximo de ${maxDia()} solo aplica al plan automático.` : ''}`, 4500);
     },
   }]);
   const d = $('#dlg');
@@ -699,14 +707,40 @@ async function agregarAlDia(mes, fecha) {
   $('#adBus', d).onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); add(); } };
   $('#adBus', d).onchange = () => { if (opts.has($('#adBus', d).value.trim())) add(); };
   await p;
+  if (!agregados.length || !S.inv) return;
+  if (fecha === today() || Store.all('ciclicos').some(c => c.fecha === fecha && c.origenPlan)) await crearCiclicosDelDia(agregados.map(id => Store.get('conteos', id)).filter(Boolean));
 }
 
+const fDMA = (f) => `${f.slice(8, 10)}/${f.slice(5, 7)}/${f.slice(0, 4)}`;
+const maxDia = () => Math.max(1, Math.round(num(S.aj.maxDia)) || 12);
+// Lo que ya está puesto en el mes: cuántos por día y en qué días está cada producto.
+function yaPuesto(conteos) {
+  const carga = new Map(), ocupados = new Map(), ya = {};
+  conteos.forEach(c => { carga.set(c.fecha, (carga.get(c.fecha) || 0) + 1); ya[c.sku] = (ya[c.sku] || 0) + 1; if (!ocupados.has(c.sku)) ocupados.set(c.sku, new Set()); ocupados.get(c.sku).add(c.fecha); });
+  return { carga, ocupados, ya };
+}
+// Reparte los productos en los días sin pasar del máximo diario: primero todos una vez y
+// después las repeticiones, empezando por los de más rotación.
+function repartir(cat, dias, conteos) {
+  const { carga, ocupados, ya } = yaPuesto(conteos);
+  return planificar(cat.map(c => ({ sku: c.sku, ya: ya[c.sku] || 0, veces: Math.max(0, c.conteosMes - (ya[c.sku] || 0)) })), dias, { max: maxDia(), carga, ocupados });
+}
+// ¿El Kardex cargado cubre el mes anterior al del plan?
+function avisoKardex(mes) {
+  if (!S.kar?.rot) return `<div class="msg warn" style="white-space:normal">Falta el <b>Kardex del mes pasado</b> para tomar en cuenta la rotación. Cárgalo en <a href="#archivos">Archivos y ajustes</a>. Sin él, la clase sale solo de la existencia.</div>`;
+  const { desde, hasta } = S.kar; if (!desde) return '';
+  const [y, m] = mes.split('-').map(Number), ant = monthKey(new Date(y, m - 2, 1));
+  const n = Math.round((new Date(hasta) - new Date(desde)) / 864e5) + 1;
+  const mal = hasta.slice(0, 7) < ant || desde.slice(0, 7) > ant ? `no es de ${nombreMes(ant)}` : n < 20 ? `solo trae ${n} día(s) de movimientos` : '';
+  return `<div class="msg ${mal ? 'warn' : 'info'}" style="white-space:normal">Rotación tomada de <b>${h(S.kar.nombre)}</b>, del ${fDMA(desde)} al ${fDMA(hasta)}.${mal ? ` <b>Ojo: ${mal}.</b> Para una rotación completa, carga el Kardex de todo ${nombreMes(ant)}.` : ''}</div>`;
+}
 function planVacio(mes) {
   const cat = S.catalogo;
   const esActual = mes === monthKey();
   const [y, m] = mes.split('-').map(Number);
   const primero = `${mes}-01`;
-  const desde = esActual && today() > primero ? today() : primero;
+  const min = esActual && today() > primero ? today() : primero;
+  const desde = S.genDesde && S.genDesde.slice(0, 7) === mes ? S.genDesde : min;
   if (!cat.length) {
     return `<div class="card"><h2>Aún no hay plan para ${nombreMes(mes)}</h2>
       <p class="hint">Para generarlo necesito el catálogo de productos con existencia. Carga el archivo de <b>existencias base</b> (o el inventario WMS) en <a href="#archivos">Archivos y ajustes</a>.</p>
@@ -715,15 +749,22 @@ function planVacio(mes) {
   }
   const dias = diasHabiles(mes, { desde, sabados: S.aj.sabados, festivos: S.aj.festivos });
   const cnt = { A: 0, B: 0, C: 0 }; cat.forEach(c => cnt[c.clase]++);
-  const total = cat.reduce((s, c) => s + Math.min(c.conteosMes, dias.length), 0);
+  const puestos = conteosDe(mes);
+  const rep = repartir(cat, dias, puestos), total = rep.asign.length + puestos.length;
+  const porDia = new Map(yaPuesto(puestos).carga); rep.asign.forEach(a => porDia.set(a.fecha, (porDia.get(a.fecha) || 0) + 1));
+  const xDia = Math.max(0, ...dias.map(d => porDia.get(d) || 0));
+  const conRot = !!S.kar?.rot, mueven = cat.filter(c => c.rot > 0);
   return `<div class="card"><h2>Generar plan de ${nombreMes(mes)}</h2>
-    <p class="hint">Clasificación ABC por existencia: A cuenta ${S.aj.abc.A.conteos} veces al mes, B ${S.aj.abc.B.conteos} y C ${S.aj.abc.C.conteos}. Todo SKU se cuenta al menos una vez. Los conteos se reparten parejo en los días hábiles.</p>
+    ${avisoKardex(mes)}
+    <p class="hint">Clasificación ABC por ${conRot ? 'rotación (tarimas que salieron en el Kardex)' : 'existencia'}, solo de productos con existencia: A cuenta ${S.aj.abc.A.conteos} veces al mes, B ${S.aj.abc.B.conteos} y C ${S.aj.abc.C.conteos}. Máximo <b>${maxDia()} cíclicos por día</b>: primero entra cada producto una vez y luego las repeticiones, empezando por los de más rotación.</p>
     <div class="tiles">
       <div class="tile"><div class="k">SKU</div><div class="v">${cat.length}</div><div class="s">A ${cnt.A} · B ${cnt.B} · C ${cnt.C}</div></div>
       <div class="tile"><div class="k">Conteos</div><div class="v">${total}</div><div class="s">en el mes</div></div>
       <div class="tile"><div class="k">Días hábiles</div><div class="v" id="nDias">${dias.length}</div><div class="s">${S.aj.sabados ? 'L a S' : 'L a V'}</div></div>
-      <div class="tile"><div class="k">Por día</div><div class="v" id="xDia">${dias.length ? Math.ceil(total / dias.length) : '—'}</div><div class="s">SKU aprox.</div></div>
+      <div class="tile"><div class="k">Por día</div><div class="v" id="xDia">${dias.length ? xDia : '—'}</div><div class="s">como máximo</div></div>
     </div>
+    ${conRot ? `<p class="hint"><b>Más rotación:</b> ${mueven.slice(0, 5).map(c => `${h(c.producto)} (${fmt(c.rot, 1)} tarimas)`).join(' · ') || '—'}<br><b>Menos rotación:</b> ${cat.length - mueven.length} producto(s) con existencia y sin salidas; se cuentan una vez.</p>` : ''}
+    ${rep.sinLugar.length ? `<div class="msg warn" style="white-space:normal"><b>${rep.sinLugar.length} producto(s) no caben ni una vez</b> con ${maxDia()} por día en ${dias.length} día(s): quedan fuera los de menos rotación. Empieza antes o sube el máximo en Ajustes.</div>` : ''}
     <div class="row"><label class="field">Empieza el<input type="date" id="desde" value="${desde}" min="${primero}"></label>
     <button class="btn pri big" id="btnGen">Generar plan</button>
     <span class="hint" style="margin:0 4px">o</span>
@@ -732,6 +773,7 @@ function planVacio(mes) {
 function bindPlanVacio(v, mes) {
   const imp = $('#btnImpPlan'); if (imp) imp.onclick = () => importarPlan(mes);
   const b = $('#btnGen'); if (!b) return;
+  $('#desde').onchange = (e) => { S.genDesde = e.target.value; render(); };
   b.onclick = () => generarPlan(mes, $('#desde').value);
 }
 
@@ -883,19 +925,21 @@ function importarPlan(mesSel) {
   inp.click();
 }
 
-async function generarPlan(mes, desde) {
+const generarPlan = (mes, desde) => unaVez(async () => {
+  if (planDe(mes)) return;
   const dias = diasHabiles(mes, { desde, sabados: S.aj.sabados, festivos: S.aj.festivos });
   const todos = diasHabiles(mes, { sabados: S.aj.sabados, festivos: S.aj.festivos });
   if (!dias.length) return toast('No quedan días hábiles en ese mes.');
-  const cat = S.catalogo;
-  const asign = asignarDias(cat.map(c => ({ sku: c.sku, veces: c.conteosMes })), dias, new Map());
-  const conteos = conteosDesdeAsignacion(mes, asign, todos, {}, 'plan');
-  const plan = { id: mes, mes, desde, dias: todos, creado: Date.now(), catalogo: cat.map(slimCat), ignorados: [] };
-  await Store.put('planes', plan);
+  const cat = S.catalogo, previos = conteosDe(mes);   // lo que ya agregaste a mano se respeta
+  const { asign, sinLugar } = repartir(cat, dias, previos);
+  const conteos = conteosDesdeAsignacion(mes, asign, todos, maxK(mes), 'plan');
+  const fuera = new Set(sinLugar);
+  const plan = { id: mes, mes, desde, dias: todos, creado: Date.now(), catalogo: cat.filter(c => !fuera.has(c.sku)).map(slimCat), ignorados: [], kardex: S.kar?.nombre || null };
   await Store.putMany('conteos', conteos);
-  toast(`Plan generado: ${conteos.length} conteos.`);
-}
-const slimCat = (c) => ({ sku: c.sku, producto: c.producto, base: c.base, clase: c.clase, rank: c.rank, part: c.part, acum: c.acum, conteosMes: c.conteosMes });
+  await Store.put('planes', plan);
+  toast(`Plan generado: ${conteos.length} conteos, máximo ${maxDia()} por día.${sinLugar.length ? ` ${sinLugar.length} producto(s) no cupieron.` : ''}`, 5000);
+});
+const slimCat = (c) => ({ rot: c.rot ?? null, sku: c.sku, producto: c.producto, base: c.base, clase: c.clase, rank: c.rank, part: c.part, acum: c.acum, conteosMes: c.conteosMes });
 
 function conteosDesdeAsignacion(mes, asign, todosDias, kInicial, origen) {
   const byS = Object.fromEntries(S.catalogo.map(c => [c.sku, c]));
@@ -929,13 +973,13 @@ async function agregarNuevos(mes, pedidos) {
   if (!nuevos.length) return;
   const dias = diasRestantes(plan);
   if (!dias.length) return toast('Ya no quedan días hábiles en el plan de este mes.');
-  const carga = new Map();
-  conteosDe(mes).forEach(c => carga.set(c.fecha, (carga.get(c.fecha) || 0) + 1));
-  const asign = asignarDias(nuevos.map(c => ({ sku: c.sku, veces: c.conteosMes })), dias, carga);
+  const { asign, sinLugar } = repartir(nuevos, dias, conteosDe(mes));
+  const fuera = new Set(sinLugar), entran = nuevos.filter(c => !fuera.has(c.sku));
+  if (!entran.length) return toast(`Los días que faltan ya tienen ${maxDia()} cíclicos o más, que es el máximo. No se agregó ninguno.`, 6000);
   const conteos = conteosDesdeAsignacion(mes, asign, plan.dias, maxK(mes), 'nuevo');
   await Store.putMany('conteos', conteos);
-  await Store.put('planes', { ...plan, catalogo: [...plan.catalogo, ...nuevos.map(slimCat)] });
-  toast(`${nuevos.length} producto(s) agregados en ${conteos.length} conteos, solo en los días que faltan. Lo ya contado no cambió.`, 4500);
+  await Store.put('planes', { ...plan, catalogo: [...plan.catalogo, ...entran.map(slimCat)] });
+  toast(`${entran.length} producto(s) agregados en ${conteos.length} conteos, solo en los días que faltan.${sinLugar.length ? ` ${sinLugar.length} no cupieron: el máximo es ${maxDia()} por día.` : ''}`, 6000);
 }
 
 async function regenerarPendientes(mes) {
@@ -947,22 +991,17 @@ async function regenerarPendientes(mes) {
   const hecho = (c) => c.fisico !== null && c.fisico !== undefined && c.fisico !== '';
   const borrar = conteos.filter(c => !hecho(c) && c.fecha >= t && !conCic(c));
   const ok = await confirmar('Re-generar pendientes',
-    `<p>Se reacomodan solo los conteos <b>pendientes de hoy en adelante</b> (${borrar.length}), con el catálogo y la clasificación actuales.</p>
+    `<p>Se reacomodan solo los conteos <b>pendientes de hoy en adelante</b> (${borrar.length}), con el catálogo y la clasificación actuales${S.kar?.rot ? ' (rotación del Kardex)' : ''}, máximo ${maxDia()} por día.</p>
      <p>No se toca nada de lo ya contado, ni los días pasados, ni los conteos que ya tienen un cíclico abierto.</p>${plan.importado ? '<div class="msg warn" style="white-space:normal">Este plan viene de tu Excel. Re-generar cambia lo pendiente por el reparto de la app: entran todos los productos con existencia, no solo los de tu archivo.</div>' : ''}`, 'Re-generar');
   if (!ok) return;
   const quedan = conteos.filter(c => !borrar.includes(c));
-  const ya = {}; quedan.forEach(c => ya[c.sku] = (ya[c.sku] || 0) + 1);
-  const items = S.catalogo.map(c => ({ sku: c.sku, veces: Math.max(0, c.conteosMes - (ya[c.sku] || 0)) })).filter(i => i.veces > 0);
-  const carga = new Map(); quedan.forEach(c => carga.set(c.fecha, (carga.get(c.fecha) || 0) + 1));
-  // Días en los que el producto ya tiene conteo: ahí no se vuelve a poner.
-  const ocupados = new Map(); quedan.forEach(c => { if (!ocupados.has(c.sku)) ocupados.set(c.sku, new Set()); ocupados.get(c.sku).add(c.fecha); });
-  const asign = asignarDias(items, dias, carga, ocupados);
+  const { asign, sinLugar } = repartir(S.catalogo, dias, quedan);
   await Store.delMany('conteos', borrar.map(c => c.id));
   const nuevos = conteosDesdeAsignacion(mes, asign, plan.dias, maxK(mes), 'regenerado');
   await Store.putMany('conteos', nuevos);
-  const enCat = new Set(plan.catalogo.map(c => c.sku));
+  const enCat = new Set([...plan.catalogo.map(c => c.sku), ...sinLugar]);
   await Store.put('planes', { ...plan, catalogo: [...plan.catalogo, ...S.catalogo.filter(c => !enCat.has(c.sku)).map(slimCat)] });
-  toast(`Listo: ${borrar.length} pendientes reacomodados como ${nuevos.length} conteos.`, 4000);
+  toast(`Listo: ${borrar.length} pendientes reacomodados como ${nuevos.length} conteos, máximo ${maxDia()} por día.${sinLugar.length ? ` ${sinLugar.length} producto(s) no cupieron.` : ''}`, 5000);
 }
 
 async function exportarPlanXlsx(mes) {
@@ -1146,6 +1185,13 @@ async function crearDesdeFormulario1() {
     crit.skus = crit.skus.filter(k => !fuera.includes(k));
     if (fuera.length) toast(`Sin existencias, sin cíclico: ${fuera.join(', ')}.`, 6000);
     if (!crit.skus.length) return;
+    // Un producto se cuenta una vez por día: si ya tiene cíclico o conteo ese día, no se hace otro.
+    const f = N.fecha || today();
+    const ya = new Set(Store.all('conteos').filter(c => c.fecha === f && (conCic(c) || !vacio(c.fisico))).map(c => claveSku(c.sku)));
+    const rep = crit.skus.filter(k => ya.has(claveSku(k)));
+    crit.skus = crit.skus.filter(k => !rep.includes(k));
+    if (rep.length) toast(`Ya están ese día, no se repiten: ${rep.join(', ')}.`, 6000);
+    if (!crit.skus.length) return;
   }
   const rows = filtrarInventario(S.inv.rows, crit, S.rules, N.merma);
   if (!rows.length) return toast('No hay renglones para ese criterio.');
@@ -1182,6 +1228,11 @@ async function crearDesdeFormulario1() {
   location.hash = cics.length === 1 ? `#captura/${cics[0].id}` : '#captura';
 }
 
+function conteoAgregado(mes, fecha, sku, desc) {
+  const dias = planDe(mes)?.dias || diasHabiles(mes, { sabados: S.aj.sabados, festivos: S.aj.festivos });
+  const i = dias.indexOf(fecha) + 1, c = S.catalogo.find(x => x.sku === sku) || (planDe(mes)?.catalogo || []).find(x => x.sku === sku) || {};
+  return { id: `${mes}_${sku}_${(maxK(mes)[sku] || 0) + 1}`, mes, fecha, dia: i || null, sem: i ? Math.ceil(i / 5) : null, sku, producto: c.producto || desc || '', clase: c.clase || 'C', base: c.base ?? null, wms: null, fisico: null, causa: '', responsable: '', obs: '', origen: 'agregado', ciclicoId: null };
+}
 // Liga cada cíclico por producto con los conteos del plan de ese día (mismo SKU, sin capturar).
 async function guardarCiclicosConPlan(cics, refsForzadas = null) {
   const updConteos = [];
@@ -1189,6 +1240,11 @@ async function guardarCiclicosConPlan(cics, refsForzadas = null) {
     let refs = refsForzadas ? refsForzadas(cic) : null;
     if (!refs) {
       refs = Store.all('conteos').filter(c => c.mes === cic.mes && c.fecha === cic.fecha && cic.skus.includes(c.sku) && (c.fisico === null || c.fisico === undefined || c.fisico === '') && !conCic(c));
+    }
+    // Lo que se agrega por producto y no estaba en el plan de ese día, se suma al plan.
+    if (!refsForzadas || !refsForzadas(cic)) for (const sku of cic.skus) {
+      if (refs.some(c => c.sku === sku) || Store.all('conteos').some(c => c.fecha === cic.fecha && c.sku === sku)) continue;
+      refs.push(conteoAgregado(cic.mes, cic.fecha, sku, (cic.rows.find(r => r.sku === sku) || {}).descripcion));
     }
     cic.planRefs = refs.map(c => c.id);
     refs.forEach(c => updConteos.push({ ...c, ciclicoId: cic.id }));
@@ -1426,14 +1482,44 @@ function progreso(cic) {
   return { done: done.size, total: cic.rows.length, extras: caps.filter(c => c.extra).length };
 }
 
+// En Captura solo sale lo que está en el plan de su día o lo que se agregó a mano.
+function enCaptura() {
+  const ligados = new Set(Store.all('conteos').filter(c => c.ciclicoId).map(c => `${c.ciclicoId}|${c.fecha}`));
+  const conCap = cidsConCaptura(), out = { ver: [], sueltos: [] };
+  Store.all('ciclicos').forEach(c => {
+    if (!c.origenPlan || ligados.has(`${c.id}|${c.fecha}`)) out.ver.push(c);
+    else if (conCap.has(c.id) || c.estado === 'terminado') out.sueltos.push(c);   // tiene trabajo hecho: se ofrece regresarlo al plan
+  });
+  return out;
+}
+// Regresa al plan los cíclicos ya capturados que se quedaron fuera (solo si ese día no tiene otro del mismo producto).
+const regresarAlPlan = (l) => unaVez(async () => {
+  let n = 0, no = 0;
+  for (const x of l) {
+    const sku = x.skus[0], del = Store.all('conteos').filter(c => c.fecha === x.fecha && c.sku === sku);
+    const c = del.find(k => vacio(k.fisico) && !conCic(k)) || (del.length ? null : conteoAgregado(x.mes, x.fecha, sku, x.titulo));
+    if (!c) { no++; continue; }
+    await Store.put('conteos', { ...c, ciclicoId: x.id });
+    const y = { ...x, planRefs: [c.id] };
+    await Store.put('ciclicos', y);
+    if (y.estado === 'terminado') await volcarAlPlan(y);
+    n++;
+  }
+  toast(`${n} cíclico(s) agregados al plan.${no ? ` ${no} no, porque ese producto ya tiene su conteo ese día.` : ''}`, 5000);
+});
+
 function viewCapturaLista(v) {
-  const all = Store.all('ciclicos').sort((a, b) => b.fecha.localeCompare(a.fecha) || b.creado - a.creado);
+  const { ver, sueltos } = enCaptura();
+  const all = ver.sort((a, b) => b.fecha.localeCompare(a.fecha) || b.creado - a.creado);
   const hoy = today(), soloHoy = (S.cap.vista || 'hoy') === 'hoy';
   const abiertosTodos = all.filter(c => c.estado !== 'terminado');
   const otrosPend = abiertosTodos.filter(c => c.fecha !== hoy);
   const abiertos = soloHoy ? abiertosTodos.filter(c => c.fecha === hoy) : abiertosTodos;
   const termHoy = (c) => c.fecha === hoy || (c.terminado && new Date(c.terminado).toDateString() === new Date().toDateString());
-  const term = all.filter(c => c.estado === 'terminado' && (!soloHoy || termHoy(c))).slice(0, 40);
+  const term = all.filter(c => c.estado === 'terminado' && (!soloHoy || c.fecha === hoy)).slice(0, 40);
+  const zip = all.filter(c => c.estado === 'terminado' && termHoy(c));
+  const sueltosVer = sueltos.filter(c => !soloHoy || c.fecha === hoy);
+  const faltan = S.inv ? Store.all('conteos').filter(c => c.fecha === hoy && vacio(c.fisico) && !conCic(c) && !c.noRealizable && !sinExDe(c)) : [];
   const card = (c) => {
     const p = progreso(c);
     return `<div class="cic" data-id="${c.id}"><div class="row" style="align-items:center"><div class="t1 grow">${h(c.titulo)}</div><span class="badge ${c.tipo === 'posicion' ? 'b-B' : 'b-A'}">${c.tipo === 'posicion' ? 'Rack' : 'Producto'}</span></div>
@@ -1444,19 +1530,25 @@ function viewCapturaLista(v) {
   v.innerHTML = `
     <div class="row" style="margin-bottom:10px;align-items:center"><h2 class="grow" style="margin:0;font-size:18px">Cíclicos por capturar</h2>
     <div class="seg" id="capVista"><button data-v="hoy" class="${soloHoy ? 'on' : ''}">Hoy</button><button data-v="todos" class="${soloHoy ? '' : 'on'}">Todos</button></div>
-    <a class="btn pri only-pc" href="#nuevo">${IC('plus')} Nuevo cíclico</a>
-    ${term.length ? `<button class="btn only-pc" id="btnZip">${IC('download')} ZIP de terminados de hoy</button>` : ''}</div>
+    <button class="btn pri" id="capAdd">${IC('plus')} Agregar producto</button>
+    <a class="btn only-pc" href="#nuevo">Nuevo cíclico</a>
+    ${zip.length ? `<button class="btn only-pc" id="btnZip">${IC('download')} ZIP de terminados de hoy</button>` : ''}</div>
     ${soloHoy && otrosPend.length ? `<div class="msg warn row" style="align-items:center"><span class="grow">${IC('bell')} Tienes <b>${otrosPend.length}</b> cíclico(s) pendiente(s) de otros días${(() => { const ds = [...new Set(otrosPend.map(c => c.fecha))].sort(); return ds.length <= 3 ? ' (' + ds.map(fechaCorta).join(', ') + ')' : ''; })()}.</span><button class="btn xs" id="verTodos">Ver todos</button></div>` : ''}
     ${avisoRepetidos()}
+    ${faltan.length ? `<div class="msg info row" style="align-items:center;white-space:normal"><span class="grow"><b>${faltan.length}</b> producto(s) del plan de hoy todavía no tienen cíclico.</span><button class="btn xs" id="capFaltan">Crear cíclicos</button></div>` : ''}
+    ${sueltosVer.length ? `<div class="msg warn row" style="align-items:center;white-space:normal"><span class="grow"><b>${sueltosVer.length}</b> cíclico(s) ya capturados no están en el plan de su día: ${sueltosVer.slice(0, 5).map(c => `${h(c.titulo)} (${fechaCorta(c.fecha)})`).join(', ')}${sueltosVer.length > 5 ? '…' : ''}</span><button class="btn xs" id="capSueltos">Agregar al plan</button></div>` : ''}
     ${(() => { const l = Store.all('conteos').filter(c => c.fecha === hoy).map(c => ({ ...c, m: sinExDe(c) })).filter(c => c.m);
       return l.length ? `<div class="msg info" style="white-space:normal"><b>Hoy sin existencias, sin cíclico:</b><br>${listaSinEx(l)}</div>` : ''; })()}
-    ${abiertos.length ? `<div class="cic-list">${abiertos.map(card).join('')}</div>` : `<div class="card empty"><div class="big">${IC('done')}</div>${soloHoy ? 'No hay cíclicos abiertos para hoy.' : 'No hay cíclicos abiertos.'}<p class="hint">Créalos desde el Plan del día o en “Nuevo cíclico” (en la PC, donde está cargado el inventario).</p></div>`}
+    ${abiertos.length ? `<div class="cic-list">${abiertos.map(card).join('')}</div>` : `<div class="card empty"><div class="big">${IC('done')}</div>${soloHoy ? 'No hay cíclicos abiertos para hoy.' : 'No hay cíclicos abiertos.'}<p class="hint">Créalos desde el Plan del día o con “Agregar producto”: lo que agregues aquí también entra al plan de hoy.</p></div>`}
     ${term.length ? `<h3 style="margin:22px 0 10px">Terminados recientes</h3><div class="cic-list">${term.map(card).join('')}</div>` : ''}`;
   $$('.cic', v).forEach(el => el.onclick = () => location.hash = '#captura/' + el.dataset.id);
   $$('#capVista button', v).forEach(b => b.onclick = () => { S.cap.vista = b.dataset.v; render(); });
   bindRepetidos();
+  $('#capAdd').onclick = () => agregarAlDia(hoy.slice(0, 7), hoy);
+  $('#capFaltan') && ($('#capFaltan').onclick = () => crearCiclicosDelDia(faltan));
+  $('#capSueltos') && ($('#capSueltos').onclick = () => regresarAlPlan(sueltosVer));
   $('#verTodos') && ($('#verTodos').onclick = () => { S.cap.vista = 'todos'; render(); });
-  $('#btnZip') && ($('#btnZip').onclick = () => zipTerminados(term.filter(termHoy)));
+  $('#btnZip') && ($('#btnZip').onclick = () => zipTerminados(zip));
 }
 
 function viewCapturaDetalle(v, r) {
@@ -1782,6 +1874,14 @@ function buscarQR(qr) {
   return null;
 }
 
+// Un QR se cuenta una sola vez por cíclico: en su tarjeta, como encontrado o como merma (que se suma sola).
+function qrRepetido(cic, qr, propio = null) {
+  if (!qr) return '';
+  if (cic.rows.some(r => r.id_qr === qr)) return 'Ese QR ya está en este cíclico; captúralo en su tarjeta.';
+  if ((cic.mermaRows || []).some(r => r.id_qr === qr)) return 'Ese QR es de merma y ya se suma solo al total.';
+  if (capturasDe(cic.id).some(c => c.extra && c.id !== propio && c.extra.id_qr === qr)) return 'Ese QR ya lo agregaste como encontrado; usa Editar en su tarjeta.';
+  return '';
+}
 async function agregarExtra(cic, qrInicial = '', editar = null) {
   // Productos posibles: primero los del cíclico, luego el resto del catálogo.
   const propios = new Map(cic.rows.map(r => [r.sku, r.descripcion]));
@@ -1810,6 +1910,8 @@ async function agregarExtra(cic, qrInicial = '', editar = null) {
     label: 'Guardar', cls: 'pri', onClick: async (d) => {
       const sku = fijo || $('#xS', d).value, q = numOrNull($('#xQ', d).value);
       if (!sku || q === null) { toast(fijo ? 'Escribe la cantidad.' : 'Elige el producto y escribe la cantidad.'); return false; }
+      const rep = qrRepetido(cic, $('#xQR', d).value.trim(), editar?.id);
+      if (rep) { toast(rep, 5000); return false; }
       await Store.put('capturas', { ...(editar || {}), id: editar ? editar.id : `${cic.id}__x${uid()}`, cid: cic.id, i: null, fisico: q, obs: $('#xO', d).value.trim(), extra: { id_qr: $('#xQR', d).value.trim(), sku, descripcion: todos.get(sku) || editar?.extra?.descripcion || '', lote: $('#xL', d).value.trim().toUpperCase(), ubicacion: $('#xU', d).value.trim().toUpperCase() }, por: Store.status().user?.name || editar?.por || '', fecha: editar?.fecha || today() });
       const cur = Store.get('ciclicos', cic.id);
       if (cur && cur.estado === 'terminado') await volcarAlPlan(cur);   // si ya estaba terminado, el plan se actualiza
@@ -1825,7 +1927,8 @@ async function agregarExtra(cic, qrInicial = '', editar = null) {
   const aplicarQR = () => {
     const qr = $('#xQR', d).value.trim(); const info = $('#xInfo', d);
     if (!qr) { info.textContent = ''; return; }
-    if (cic.rows.some(r => r.id_qr === qr)) { info.innerHTML = '<span style="color:var(--amber)">Ese QR ya está en este cíclico; captúralo en su tarjeta.</span>'; return; }
+    const rep = qrRepetido(cic, qr, editar?.id);
+    if (rep) { info.innerHTML = `<span style="color:var(--amber)">${rep}</span>`; return; }
     const r = buscarQR(qr);
     if (!r) { info.textContent = 'QR nuevo: no está en el inventario.'; return; }
     info.innerHTML = `Encontrado en el sistema: <b>${h(r.sku)}</b> · ${h(r.descripcion || '')}`;
@@ -1876,11 +1979,14 @@ async function volcarAlPlan(cic) {
 }
 
 async function eliminarCiclico(cic) {
-  const ok = await confirmar('Eliminar cíclico', `<p>Se elimina “${h(cic.titulo)}” y sus capturas. Los conteos del plan ligados quedan como pendientes (si no tenían resultado).</p>`, 'Eliminar', 'danger');
+  const ok = await confirmar('Eliminar cíclico', `<p>Se elimina “${h(cic.titulo)}” y sus capturas. Los conteos del plan ligados quedan como pendientes (si no tenían resultado). Si lo agregaste tú, también sale del plan.</p>`, 'Eliminar', 'danger');
   if (!ok) return;
   await Store.delMany('capturas', capturasDe(cic.id).map(c => c.id));
   const refs = (cic.planRefs || []).map(id => Store.get('conteos', id)).filter(c => c && c.ciclicoId === cic.id).map(c => ({ ...c, ciclicoId: null }));
-  if (refs.length) await Store.putMany('conteos', refs);
+  // Lo que agregaste tú y no se contó sale también del plan; lo programado se queda pendiente.
+  const mios = refs.filter(c => c.origen === 'agregado' && !c.adelantado && vacio(c.fisico)), quedan = refs.filter(c => !mios.includes(c));
+  if (mios.length) await Store.delMany('conteos', mios.map(c => c.id));
+  if (quedan.length) await Store.putMany('conteos', quedan);
   await Store.del('ciclicos', cic.id);
   location.hash = '#captura';
 }
@@ -2070,6 +2176,7 @@ function viewArchivos(v) {
     <div class="tbl-wrap" style="max-height:none"><table class="t"><tbody>
       <tr><td><b>Inventario WMS</b><div class="hint" style="margin:0">Id QR, SKU, Descripción, Cantidad, Lote, Posición</div></td><td>${f(S.inv)}</td><td><input type="file" accept=".xlsx" data-k="inventario"></td></tr>
       <tr><td><b>Existencias base</b><div class="hint" style="margin:0">Columnas 1, 2 y 3 (SKU, Producto, Lote) + Existencia en almacén y Existencia OK</div></td><td>${f(S.ex)}${S.ex?.columnas ? `<div class="hint" style="margin:2px 0 0">Almacén: ${h(S.ex.columnas.almacen)} · OK: ${h(S.ex.columnas.ok)}</div>` : ''}</td><td><input type="file" accept=".xlsx" data-k="existencias"></td></tr>
+      <tr><td><b>Kardex del mes pasado</b><div class="hint" style="margin:0">Hoja de salidas: Fecha Movimiento, Código, Piezas, tarimas. De aquí sale la rotación para generar el plan del mes.</div></td><td>${f(S.kar)}</td><td><input type="file" accept=".xlsx,.xlsm" data-k="kardex"></td></tr>
       <tr><td><b>Cargas y descargas del día</b><div class="hint" style="margin:0">Destino, Cantidad, SKU, Producto. Todo lo que venga aquí (cualquier color o cantidad) se marca en el plan de hoy como en movimiento. Se valida por SKU y por nombre de producto.</div></td><td>${f(S.mov)}</td><td><input type="file" accept=".xlsx,.xls" data-k="movimientos"></td></tr>
       <tr><td><b>Formato de cíclico</b><div class="hint" style="margin:0">Se usa para imprimir y descargar todos los cíclicos y conteos (solo se imprimen las columnas A a I). Si no subes uno, se usa el formato base.</div></td><td>${S.mach ? f(S.mach) : '<span class="muted">Formato base</span>'}${S.mach ? ` <button class="btn xs ghost" id="btnQuitarFmt">${IC('x')} Usar el formato base</button>` : ''}</td><td><input type="file" accept=".xlsx" data-k="machote"></td></tr>
     </tbody></table></div><div id="fileMsg"></div></div>
@@ -2108,6 +2215,7 @@ function viewArchivos(v) {
       ${['A', 'B', 'C'].map(c => `<tr><td><span class="badge b-${c}">${c}</span></td><td><input class="n" type="number" step="0.01" data-abc="${c}.corte" value="${A.abc[c].corte}"></td><td><input class="n" type="number" data-abc="${c}.conteos" value="${A.abc[c].conteos}"></td><td><input class="n" type="number" step="0.001" data-abc="${c}.tolerancia" value="${A.abc[c].tolerancia}"></td></tr>`).join('')}
     </tbody></table></div>
     <div class="row" style="margin-top:12px">
+      <label class="field">Máximo de cíclicos por día<input class="sm" type="number" min="1" id="aMax" value="${maxDia()}"></label>
       <label class="chk"><input type="checkbox" id="aSab" ${A.sabados ? 'checked' : ''}> Contar también sábados</label>
     </div>
     <div class="row" style="margin-top:12px">
@@ -2138,6 +2246,7 @@ function viewArchivos(v) {
     a.merma.exactas = $('#mExact').value.split(',').map(s => s.trim().toUpperCase()).filter(Boolean);
     $$('[data-abc]', v).forEach(i => { const [c, k] = i.dataset.abc.split('.'); a.abc[c][k] = +i.value; });
     a.sabados = $('#aSab').checked;
+    a.maxDia = Math.max(1, Math.round(num($('#aMax').value)) || 12);
     a.nombre = $('#aNombre').value.trim();
     a.campoExistencia = ($('input[name=aCampo]:checked') || {}).value || 'almacen';
     a.excluirMermaCaptura = $('#aExclM').checked;
@@ -2190,6 +2299,12 @@ async function cargarArchivo(k, file) {
       S.ex = { ...meta, lotes: r.lotes, columnas: r.columnas, hoja: r.hoja, resumen: `hoja "${r.hoja}" · ${Object.keys(r.lotes).length} lotes` };
       aplicarCampoExistencia();
       await Store.setFile('existencias', S.ex);
+    } else if (k === 'kardex') {
+      const r = await X.readKardexWorkbook(buf);
+      const rot = {};
+      r.salidas.forEach(x => { const o = rot[claveSku(x.sku)] = rot[claveSku(x.sku)] || { tar: 0, pz: 0, mov: 0 }; o.tar += x.tarimas; o.pz += x.piezas; o.mov++; });
+      S.kar = { ...meta, rot, desde: r.desde, hasta: r.hasta, resumen: `${r.salidas.length} salidas de ${Object.keys(rot).length} SKU${r.desde ? `, del ${fDMA(r.desde)} al ${fDMA(r.hasta)}` : ''}` };
+      await Store.setFile('kardex', S.kar);
     } else if (k === 'movimientos') {
       const r = await X.readMovimientosWorkbook(buf);
       S.mov = { ...meta, dia: today(), rows: r.rows, resumen: `${mapaMov(r.rows).size} SKU en movimiento` };
