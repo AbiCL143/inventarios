@@ -653,3 +653,24 @@ table.t tr[hidden]{display:none}
 .scan-box{position:relative}
 .scan-box .mira{position:absolute;left:50%;top:50%;width:55%;aspect-ratio:1;transform:translate(-50%,-50%);border:3px solid rgba(255,255,255,.9);border-radius:14px;box-shadow:0 0 0 100vmax rgba(0,0,0,.35);pointer-events:none}
 .scan-box{overflow:hidden;border-radius:10px}
+
+/* avisos juntos, nota del plan y reemplazos */
+details.avisos{border:1px solid var(--line);border-radius:11px;margin:0 0 12px;background:var(--card,transparent)}
+details.avisos summary{cursor:pointer;padding:8px 14px;font-size:13px;font-weight:600;color:var(--soft);display:flex;align-items:center;gap:8px;list-style:none}
+details.avisos summary::-webkit-details-marker{display:none}
+details.avisos summary::after{content:'Ver';margin-left:auto;font-weight:600}
+details.avisos[open] summary::after{content:'Ocultar'}
+details.avisos summary .ic{width:15px;height:15px}
+.av{display:flex;gap:12px;align-items:center;flex-wrap:wrap;padding:10px 14px;border-top:1px solid var(--line);font-size:13.5px}
+.av .grow{flex:1 1 220px}
+.av .hint{margin:2px 0 0}
+.av-b{display:flex;gap:6px}
+.nota-plan{display:flex;align-items:center;gap:6px;flex-wrap:wrap;font-size:13px;color:var(--soft);margin:0 0 12px}
+.nota-plan .ic{width:14px;height:14px}
+.lnk{background:none;border:0;padding:0;font:inherit;font-weight:600;color:inherit;text-decoration:underline;cursor:pointer}
+button.dchip{cursor:pointer;font-family:inherit}
+.dchip.se{background:#ece6f7;color:#5b3d8f;border-color:transparent}
+:root[data-theme=oscuro] .dchip.se{background:#2e2645;color:#cbb8f0}
+.rmp{display:grid;grid-template-columns:1fr 1fr;gap:10px;align-items:center;padding:10px 0;border-top:1px solid var(--line)}
+.rmp select{width:100%;min-width:0}
+@media(max-width:760px){.rmp{grid-template-columns:1fr}}
