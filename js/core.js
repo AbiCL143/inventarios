@@ -204,11 +204,14 @@ export function clasificarABC(items, abc) {
 // ---------------- Asignación de días ----------------
 // items: [{sku, veces}], dias: ['YYYY-MM-DD'...], carga: Map(fecha->n)
 // Reparte cada SKU de forma pareja en el mes y elige el desfase con menor carga.
-export function asignarDias(items, dias, carga) {
-  const n = dias.length;
+// ocupados (opcional): Map(sku -> Set(fechas)) donde ya hay conteo; esos días no se repiten.
+export function asignarDias(items, todos, carga, ocupados = null) {
   const res = [];
-  if (!n) return res;
   for (const it of items) {
+    const oc = ocupados && ocupados.get(it.sku);
+    const dias = oc ? todos.filter(d => !oc.has(d)) : todos;
+    const n = dias.length;
+    if (!n) continue;
     const f = Math.max(1, Math.min(it.veces, n));
     const win = n / f;
     let best = null, bestLoad = Infinity;
@@ -234,6 +237,7 @@ export function baseDe(conteo) {
 export function evaluar(conteo, abc) {
   const tol = (abc[conteo.clase] || abc.C).tolerancia;
   if (conteo.fisico === null || conteo.fisico === undefined || conteo.fisico === '') {
+    if (conteo.sinExist && !conteo.noRealizable) return { dif: null, exact: null, estatus: 'Sin existencias' };
     if (conteo.noRealizable) return { dif: null, exact: null, estatus: 'No realizable (en movimiento)' };
     return { dif: null, exact: null, estatus: conteo.fecha < today() ? 'Vencido' : 'Pendiente' };
   }

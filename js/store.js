@@ -105,6 +105,18 @@ export const Store = {
   },
   del(col, id) { return this.delMany(col, [id]); },
 
+  // Pregunta directo al servidor (no a la copia local). Falla si no hay internet o sesión.
+  async consultar(col, campo, valores) {
+    const { fs, db, uid } = cloud;
+    if (!uid) throw new Error('Sin sesión');
+    const out = [];
+    for (let i = 0; i < valores.length; i += 30) {
+      const snap = await fs.getDocsFromServer(fs.query(fs.collection(db, ...ruta(col)), fs.where(campo, 'in', valores.slice(i, i + 30))));
+      snap.docs.forEach(d => { const x = { ...d.data(), id: d.id }; if (!x._del) out.push(x); });
+    }
+    return out;
+  },
+
   // ---- archivos locales (no se sincronizan) ----
   async getFile(key) { const r = await req2p(tx('files').objectStore('files').get(key)); return r ? r.val : null; },
   async setFile(key, val, { compartir = true } = {}) {

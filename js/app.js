@@ -47,7 +47,7 @@ async function mutePut(col, docs) { S.mute = true; try { await Store.putMany(col
 const numOrNull = (v) => { if (v === '' || v === null || v === undefined) return null; const n = parseFloat(String(v).replace(',', '.')); return Number.isFinite(n) ? n : null; };
 // El conteo ya tiene cíclico solo si ese cíclico existe (pudo borrarse o no haber llegado a este equipo).
 const conCic = (c) => !!(c && c.ciclicoId && Store.get('ciclicos', c.ciclicoId));
-const statusCls = (e) => 'st-' + (e || 'Pendiente').split(' ')[0];
+const statusCls = (e) => e === 'Sin existencias' ? 'st-No' : 'st-' + (e || 'Pendiente').split(' ')[0];
 
 // ------------------------------------------------------------------ arranque
 async function boot() {
@@ -181,10 +181,38 @@ function autoDe(sku) {
   return { wms: S.inv ? (o ? o.wms : 0) : null, alm: S.ex ? (o ? o.alm : 0) : null };
 }
 const vacio = (x) => x === null || x === undefined || x === '';
+// ¿Hay algo que contar de este SKU? Existencia buena = WMS fuera de merma y restos, o archivo de
+// existencias descontando lo rechazado. Regresa '' si hay, 'merma' si solo queda merma o 'nada'.
+function sinExistencia(sku) {
+  if (!S.inv && !S.ex) return '';
+  if (!S._se || S._seInv !== S.inv || S._seEx !== S.ex || S._seRules !== S.rules) {
+    const m = new Map(), g = (k) => { let o = m.get(k); if (!o) m.set(k, o = { wms: 0, arch: 0, merma: 0 }); return o; };
+    for (const r of S.inv?.rows || []) {
+      if (!r.sku || S.rules.isRestos(r.ubicacion)) continue;
+      g(r.sku)[S.rules.isMerma(r.ubicacion) ? 'merma' : 'wms'] += num(r.cantidad);
+    }
+    const lotes = S.ex?.lotes || {};
+    for (const l in lotes) for (const x of lotes[l]) {
+      if (!x.sku) continue;
+      const o = g(x.sku); o.arch += Math.max(num(x.ok), num(x.almacen) - num(x.rech)); o.merma += num(x.rech);
+    }
+    S._se = m; S._seInv = S.inv; S._seEx = S.ex; S._seRules = S.rules;
+  }
+  const o = S._se.get(sku);
+  if (!o) return 'nada';
+  return o.wms > 0.0001 || o.arch > 0.0001 ? '' : o.merma > 0 ? 'merma' : 'nada';
+}
+const txtSinEx = (m) => m === 'merma' ? 'solo tiene merma' : 'sin existencias en archivo ni en WMS';
+// De hoy en adelante se revisa con los archivos cargados; en días pasados vale lo que se anotó ese día.
+function sinExDe(c) {
+  if (!vacio(c.fisico) || c.noRealizable || conCic(c)) return '';
+  return c.fecha >= today() && S.inv ? sinExistencia(c.sku) : (c.sinExist || '');
+}
+const listaSinEx = (l) => l.map(c => `${h(c.sku)} ${h(c.producto)} (${txtSinEx(c.m)})`).join('<br>');
 function conAuto(c) {
   // Lo ya contado conserva sus datos; lo automático solo llena lo pendiente.
   const a = vacio(c.fisico) ? autoDe(c.sku) : { wms: null, alm: null };
-  return { ...c, wms: vacio(c.wms) ? a.wms : c.wms, alm: vacio(c.alm) ? a.alm : c.alm, _autoW: vacio(c.wms) && a.wms !== null, _autoA: vacio(c.alm) && a.alm !== null };
+  return { ...c, wms: vacio(c.wms) ? a.wms : c.wms, alm: vacio(c.alm) ? a.alm : c.alm, _autoW: vacio(c.wms) && a.wms !== null, _autoA: vacio(c.alm) && a.alm !== null, sinExist: sinExDe(c) };
 }
 // Si el conteo se hace después de su fecha programada, se anota en observaciones.
 function notaRealizado(c, fechaReal) {
@@ -213,7 +241,8 @@ function resumenMerma(skus) {
 }
 
 function recomputeCatalogo() {
-  S.catalogo = clasificarABC(construirCatalogo({ loteIndex: S.ex?.loteIndex, inventario: S.inv?.rows }), S.aj.abc);
+  // Lo que solo tiene merma no entra al plan: no hay nada que contar.
+  S.catalogo = clasificarABC(construirCatalogo({ loteIndex: S.ex?.loteIndex, inventario: S.inv?.rows }).filter(c => !sinExistencia(c.sku)), S.aj.abc);
 }
 
 function route() {
@@ -293,11 +322,11 @@ const conteosDe = (mes) => Store.all('conteos').filter(c => c.mes === mes)
 
 function nuevosVsPlan(plan, conteos) {
   if (!plan || !S.catalogo.length) return { nuevos: [], sinExist: [] };
-  const enPlan = new Set([...(plan.catalogo || []).map(c => c.sku), ...conteos.map(c => c.sku)]);
-  const ignorados = new Set(plan.ignorados || []);
-  const actuales = new Set(S.catalogo.map(c => c.sku));
+  const enPlan = new Set([...(plan.catalogo || []).map(c => claveSku(c.sku)), ...conteos.map(c => claveSku(c.sku))]);
+  const ignorados = new Set((plan.ignorados || []).map(claveSku));
+  const actuales = new Set(S.catalogo.map(c => claveSku(c.sku)));
   return {
-    nuevos: S.catalogo.filter(c => !enPlan.has(c.sku) && !ignorados.has(c.sku)),
+    nuevos: S.catalogo.filter(c => !enPlan.has(claveSku(c.sku)) && !ignorados.has(claveSku(c.sku))),
     sinExist: [...enPlan].filter(s => !actuales.has(s)),
   };
 }
@@ -337,6 +366,8 @@ function viewPlan(v) {
     html += `<div class="msg warn">Para detectar productos nuevos carga el archivo de existencias en <a href="#archivos">Archivos</a>.</div>`;
   }
 
+  html += avisoRepetidos();
+
   // ---- KPIs ----
   const k = kpis(conteos.map(conAuto), S.aj.abc);
   const barra = (n, meta) => `<div class="kbar"><i style="width:${Math.max(0, Math.min(100, (n || 0) * 100))}%"></i>${meta ? `<b style="left:${meta * 100}%"></b>` : ''}</div>`;
@@ -352,7 +383,7 @@ function viewPlan(v) {
   conteos.forEach(c => { if (!byDay.has(c.fecha)) byDay.set(c.fecha, []); byDay.get(c.fecha).push(c); });
   const fechas = [...byDay.keys()].sort();
   if (!S.dia || !byDay.has(S.dia)) S.dia = fechas.find(f => f >= today()) || fechas[fechas.length - 1];
-  const hecho = (c) => !vacio(c.fisico) || c.noRealizable;
+  const hecho = (c) => !vacio(c.fisico) || c.noRealizable || !!sinExDe(c);
   const estadoDia = (f) => { const l = byDay.get(f) || [], d = l.filter(hecho).length;
     if (l.length && d === l.length) return 'done'; if (f === today()) return 'hoy'; if (f < today()) return 'late'; return 'pend'; };
   const DOWL = ['Dom', 'Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb'];
@@ -396,6 +427,12 @@ function viewPlan(v) {
       </div>
     </div>
     ${lista.some(c => c.noRealizable) ? `<div class="msg warn row" style="align-items:center"><span class="grow">${lista.filter(c => c.noRealizable).length} producto(s) de este día no se pueden contar porque están en movimiento (cargas y descargas).</span><button class="btn xs" id="btnQuitMov">Quitar marcas</button></div>` : ''}
+    ${(() => { const l = lista.map(c => ({ ...c, m: sinExDe(c) })).filter(c => c.m);
+      return l.length ? `<div class="msg warn" style="white-space:normal"><b>${l.length} producto(s) sin existencias: no se les hace cíclico.</b><br>${listaSinEx(l)}</div>` : ''; })()}
+    ${(() => { if (!plan.importado) return '';
+      const n = extrasDelDia(lista).length, r = lista.filter(c => c.origen === 'regenerado' && vacio(c.fisico)).length;
+      return (n ? `<div class="msg info row" style="align-items:center;white-space:normal"><span class="grow"><b>${n} producto(s) de este día no venían en tu Excel.</b> Tienen existencia y entraron con el botón “Agregar al plan” (etiqueta “nuevo”).</span><button class="btn xs" id="btnQuitExtra">Quitar los de este día</button></div>` : '')
+        + (r ? `<div class="msg info" style="white-space:normal">${r} conteo(s) de este día los acomodó “Re-generar”, no tu Excel. Para volver a tu Excel, súbelo otra vez con “Subir plan”.</div>` : ''); })()}
     <div class="dia-tools">
       <div class="srch grow">${IC('search')}<input type="search" id="diaQ" placeholder="Buscar SKU o producto…" value="${h(S.diaQ || '')}"></div>
       <select id="diaClase" aria-label="Clase"><option value="">Todas las clases</option>${clases.map(x => `<option ${S.diaClase === x ? 'selected' : ''} value="${h(x)}">Clase ${h(x)}</option>`).join('')}</select>
@@ -437,6 +474,8 @@ function viewPlan(v) {
   $('#btnCicDia').onclick = () => crearCiclicosDelDia(lista);
   $('#btnCiegoDia').onclick = () => imprimirConteoCiegoDia(lista);
   $('#btnAddDia').onclick = () => agregarAlDia(mes, S.dia);
+  bindRepetidos();
+  $('#btnQuitExtra') && ($('#btnQuitExtra').onclick = () => quitarExtras(lista));
   $('#btnQuitMov') && ($('#btnQuitMov').onclick = () => quitarMovimientos(lista));
   bindPlanTable(v);
 }
@@ -498,12 +537,12 @@ function planRowHtml(c0, causas, resp) {
     <td class="num fis-cell" data-c="fis">${tieneFis ? `<b>${h(fmt(c.fisico, 2))}</b>` : '<span class="muted" title="Se llena al terminar la captura">pendiente</span>'} <button class="btn ghost xs" data-a="editFis" title="Escribir a mano" aria-label="Editar físico">${IC('pencil')}</button></td>
     <td class="num" data-c="dif">${e.dif === null ? '' : fmt(e.dif, 2)}</td>
     <td class="num" data-c="exact">${e.exact === null ? '' : pct(e.exact)}</td>
-    <td data-c="st"><span class="badge ${statusCls(e.estatus)}" ${c.noRealizable ? `title="${h(c.noRealizable)}"` : ''}>${e.estatus}</span>${c.adelantado ? ` <span class="badge b-nuevo" title="Era del ${h(c.adelantado)}">adelantado</span>` : ''}${c.origen === 'agregado' ? ' <span class="badge b-nuevo">agregado</span>' : ''}</td>
+    <td data-c="st"><span class="badge ${statusCls(e.estatus)}" ${c.noRealizable ? `title="${h(c.noRealizable)}"` : c.sinExist ? `title="${h(txtSinEx(c.sinExist))}"` : ''}>${e.estatus}</span>${c.adelantado ? ` <span class="badge b-nuevo" title="Era del ${h(c.adelantado)}">adelantado</span>` : ''}${c.origen === 'agregado' ? ' <span class="badge b-nuevo">agregado</span>' : ''}</td>
     <td class="only-pc"><select data-f="causa">${opt(causas, c.causa)}</select></td>
     <td class="only-pc"><select data-f="responsable">${opt(resp, c.responsable)}</select></td>
     <td class="only-pc"><input type="text" data-f="obs" value="${h(c.obs || '')}" style="width:180px"></td>
     <td class="only-pc lote-cell">${celdaLotes(c)}</td>
-    <td>${cic ? `<a href="#captura/${cic.id}">${cic.estado === 'terminado' ? 'ver' : 'abrir'}</a>` : '—'}</td></tr>`;
+    <td>${cic ? `<a href="#captura/${cic.id}">${cic.estado === 'terminado' ? 'ver' : 'abrir'}</a>` : c.sinExist ? '<span class="muted">sin cíclico</span>' : '—'}</td></tr>`;
 }
 
 function bindPlanTable(v) {
@@ -635,6 +674,8 @@ async function agregarAlDia(mes, fecha) {
           out.push({ id: `${mes}_${x.sku}_${k[x.sku]}`, mes, fecha, ...posDe(fecha), sku: x.sku, producto: x.producto, clase: x.clase || 'C', base: x.base ?? null, wms: null, fisico: null, causa: '', responsable: '', obs: '', origen: 'agregado', ciclicoId: null });
         }
       }
+      const yaEsta = new Set(conteosDe(mes).filter(c => c.fecha === fecha).map(c => c.sku));
+      for (let i = out.length - 1; i >= 0; i--) if (yaEsta.has(out[i].sku)) out.splice(i, 1);
       await Store.putMany('conteos', out);
       if (sel.some(x => !(plan.catalogo || []).some(c => c.sku === x.sku))) {
         await Store.put('planes', { ...plan, catalogo: [...plan.catalogo, ...sel.filter(x => !plan.catalogo.some(c => c.sku === x.sku)).map(x => slimCat(opts.get(x.sku)))] });
@@ -705,6 +746,10 @@ function importarPlan(mesSel) {
       const { readPlanWorkbook, readFileAsArrayBuffer } = await import('./excel.js');
       res = await readPlanWorkbook(await readFileAsArrayBuffer(f));
     } catch (e) { console.error(e); return toast('No pude leer el plan: ' + e.message, 6000); }
+    // El código se escribe igual que en el WMS o en existencias (espacios o minúsculas no hacen otro producto).
+    const canon = new Map();
+    [...S.catalogo, ...(S.inv?.rows || [])].forEach(x => { if (x.sku && !canon.has(claveSku(x.sku))) canon.set(claveSku(x.sku), x.sku); });
+    res.rows.forEach(r => { r.sku = canon.get(claveSku(r.sku)) || r.sku; });
     const porMes = {};
     res.rows.forEach(r => { if (r.fecha) porMes[r.fecha.slice(0, 7)] = (porMes[r.fecha.slice(0, 7)] || 0) + 1; });
     const mes = Object.keys(porMes).sort((a, b) => porMes[b] - porMes[a])[0] || mesSel || S.mes;
@@ -760,6 +805,11 @@ function importarPlan(mesSel) {
       [{ label: 'Cancelar', value: false }, { label: 'Usar este plan', cls: 'pri', value: true, onClick: () => { const c = $('input[name=impModo]:checked'); porDia = !!(c && c.value === 'dia1'); } }]);
     if (!ok) return;
     if (porDia) filas = filasPorDia;
+    // Un producto se cuenta una sola vez por día: los renglones repetidos del archivo se juntan.
+    const unicas = new Map();
+    filas.forEach(r => { const k = `${r.fecha}|${r.sku}`, a = unicas.get(k); if (!a || (a.fisico === null && r.fisico !== null)) unicas.set(k, r); });
+    const repetidas = filas.length - unicas.size;
+    filas = [...unicas.values()];
     const cat = new Map(S.catalogo.map(c => [c.sku, c]));
     const todos = [...new Set([...diasHabiles(mes, { sabados: S.aj.sabados, festivos: S.aj.festivos }), ...filas.map(r => r.fecha)])].sort();
     const k = {};
@@ -814,13 +864,20 @@ function importarPlan(mesSel) {
       if (!usados.has(c.id) && ocup.has(c.id)) { let n = 1; while (ocup.has(`${mes}_${c.sku}_${n}`)) n++; c.id = `${mes}_${c.sku}_${n}`; }
       ocup.add(c.id);
     });
-    if (borrar.length) await Store.delMany('conteos', borrar.map(c => c.id));
+    if (borrar.length) {
+      await Store.delMany('conteos', borrar.map(c => c.id));
+      // Sus cíclicos sin capturar también se quitan, para que no queden sueltos en Captura.
+      const conCap = cidsConCaptura();
+      const sueltos = borrar.map(c => c.ciclicoId && Store.get('ciclicos', c.ciclicoId)).filter(x => x && x.origenPlan && x.estado === 'abierto' && !conCap.has(x.id));
+      const v = sueltos.length ? await soloSinCapturar(sueltos.map(x => x.id), []) : null;   // sin internet se dejan; luego salen en “Revisar”
+      if (v && v.cics.size) await Store.delMany('ciclicos', [...v.cics]);
+    }
     const skusFin = new Set([...finales, ...quedan].map(c => c.sku));
     const catFin = [...catalogo, ...(previo?.catalogo || []).filter(c => skusFin.has(c.sku) && !catalogo.some(x => x.sku === c.sku))];
     await Store.put('planes', { id: mes, mes, desde: todos[0], dias: todos, creado: previo?.creado || Date.now(), actualizado: Date.now(), catalogo: catFin, ignorados: previo?.ignorados || [], importado: f.name });
     await Store.putMany('conteos', finales);
     S.mes = mes; S.dia = null;
-    toast(`Plan de ${nombreMes(mes)} cargado: ${finales.length} conteos.${conservados ? ` ${conservados} de días pasados ya contados se dejaron como estaban.` : ''}`, 5000);
+    toast(`Plan de ${nombreMes(mes)} cargado: ${finales.length} conteos.${conservados ? ` ${conservados} de días pasados ya contados se dejaron como estaban.` : ''}${repetidas ? ` ${repetidas} renglón(es) repetidos en el mismo día se dejaron una sola vez.` : ''}`, 5000);
     render();
   };
   inp.click();
@@ -864,8 +921,12 @@ function diasRestantes(plan) {
   return plan.dias.filter(d => d >= t && d >= (plan.desde || d));
 }
 
-async function agregarNuevos(mes, nuevos) {
+async function agregarNuevos(mes, pedidos) {
   const plan = planDe(mes);
+  // Se vuelve a revisar al momento: con doble clic (o si ya los agregó otro equipo) no se agregan dos veces.
+  const pide = new Set(pedidos.map(c => c.sku));
+  const nuevos = nuevosVsPlan(plan, conteosDe(mes)).nuevos.filter(c => pide.has(c.sku));
+  if (!nuevos.length) return;
   const dias = diasRestantes(plan);
   if (!dias.length) return toast('Ya no quedan días hábiles en el plan de este mes.');
   const carga = new Map();
@@ -887,13 +948,15 @@ async function regenerarPendientes(mes) {
   const borrar = conteos.filter(c => !hecho(c) && c.fecha >= t && !conCic(c));
   const ok = await confirmar('Re-generar pendientes',
     `<p>Se reacomodan solo los conteos <b>pendientes de hoy en adelante</b> (${borrar.length}), con el catálogo y la clasificación actuales.</p>
-     <p>No se toca nada de lo ya contado, ni los días pasados, ni los conteos que ya tienen un cíclico abierto.</p>`, 'Re-generar');
+     <p>No se toca nada de lo ya contado, ni los días pasados, ni los conteos que ya tienen un cíclico abierto.</p>${plan.importado ? '<div class="msg warn" style="white-space:normal">Este plan viene de tu Excel. Re-generar cambia lo pendiente por el reparto de la app: entran todos los productos con existencia, no solo los de tu archivo.</div>' : ''}`, 'Re-generar');
   if (!ok) return;
   const quedan = conteos.filter(c => !borrar.includes(c));
   const ya = {}; quedan.forEach(c => ya[c.sku] = (ya[c.sku] || 0) + 1);
   const items = S.catalogo.map(c => ({ sku: c.sku, veces: Math.max(0, c.conteosMes - (ya[c.sku] || 0)) })).filter(i => i.veces > 0);
   const carga = new Map(); quedan.forEach(c => carga.set(c.fecha, (carga.get(c.fecha) || 0) + 1));
-  const asign = asignarDias(items, dias, carga);
+  // Días en los que el producto ya tiene conteo: ahí no se vuelve a poner.
+  const ocupados = new Map(); quedan.forEach(c => { if (!ocupados.has(c.sku)) ocupados.set(c.sku, new Set()); ocupados.get(c.sku).add(c.fecha); });
+  const asign = asignarDias(items, dias, carga, ocupados);
   await Store.delMany('conteos', borrar.map(c => c.id));
   const nuevos = conteosDesdeAsignacion(mes, asign, plan.dias, maxK(mes), 'regenerado');
   await Store.putMany('conteos', nuevos);
@@ -1032,9 +1095,12 @@ function preview() {
   const all = filtrarInventario(S.inv.rows, crit, S.rules, true);
   const excl = all.length - rows.length;
   const skus = new Set(rows.map(r => r.sku)), lotes = new Set(rows.map(r => r.lote).filter(Boolean)), ubic = new Set(rows.map(r => r.ubicacion));
+  const sinEx = crit.tipo === 'producto' ? crit.skus.filter(sinExistencia) : [];
+  sinEx.forEach(k => skus.delete(k));
   const grupos = crit.racks ? [...new Set(rows.map(r => grupoRack(r.ubicacion, S.rules)))] : [];
   const nCic = crit.tipo === 'producto' && S.nuevo.porSku ? skus.size : (crit.racks && S.nuevo.pos.porRack !== false ? grupos.length : 1);
   box.innerHTML = `<p class="hint"><b>${rows.length}</b> tarima(s) · ${skus.size} SKU · ${lotes.size} lote(s) · ${ubic.size} ubicación(es) → se crearán <b>${nCic}</b> cíclico(s).${excl ? ` Se excluyeron ${excl} renglón(es) en merma.` : ''}</p>
+  ${sinEx.length ? `<div class="msg warn" style="white-space:normal">Sin existencias, no se les hace cíclico: ${sinEx.map(k => `${h(k)} (${txtSinEx(sinExistencia(k))})`).join(', ')}</div>` : ''}
   ${rows.length ? `<div class="tbl-wrap" style="max-height:45vh"><table class="t"><thead><tr><th>Ubicación</th><th>SKU</th><th>Descripción</th><th>Lote</th><th>Cantidad</th><th>Id QR</th></tr></thead><tbody>
   ${rows.slice(0, 300).map(r => `<tr><td>${h(r.ubicacion)}</td><td>${h(r.sku)}</td><td>${h(r.descripcion)}</td><td>${h(r.lote)}</td><td class="num">${h(r.cantidad)}</td><td>${h(r.id_qr)}</td></tr>`).join('')}
   </tbody></table></div>${rows.length > 300 ? `<p class="hint">Mostrando 300 de ${rows.length}.</p>` : ''}` : ''}`;
@@ -1072,8 +1138,15 @@ function tituloPos(c, conMerma) {
   return `Ubicación "${c.texto}"`;
 }
 
-async function crearDesdeFormulario() {
+const crearDesdeFormulario = () => unaVez(crearDesdeFormulario1);
+async function crearDesdeFormulario1() {
   const N = S.nuevo, crit = criterioActual();
+  if (crit.tipo === 'producto') {
+    const fuera = crit.skus.filter(sinExistencia);
+    crit.skus = crit.skus.filter(k => !fuera.includes(k));
+    if (fuera.length) toast(`Sin existencias, sin cíclico: ${fuera.join(', ')}.`, 6000);
+    if (!crit.skus.length) return;
+  }
   const rows = filtrarInventario(S.inv.rows, crit, S.rules, N.merma);
   if (!rows.length) return toast('No hay renglones para ese criterio.');
   const base = { tipo: crit.tipo, criterio: crit, fecha: N.fecha || today(), contador: N.contador.trim(), ciego: N.ciego, includeMerma: N.merma };
@@ -1183,28 +1256,164 @@ async function repararCapturasOk() {
   return fix.length;
 }
 
-async function crearCiclicosDelDia(lista) {
+// Evita que un doble clic haga dos veces lo mismo.
+async function unaVez(fn) {
+  if (S._creando) return;
+  S._creando = true;
+  try { return await fn(); } finally { S._creando = false; }
+}
+const cidsConCaptura = () => new Set(Store.all('capturas').map(c => c.cid));
+// Antes de quitar algo se le pregunta a la nube, porque este equipo puede no tener todavía lo que se
+// capturó en otro. Regresa solo lo que de verdad sigue sin capturar, o null si no se pudo revisar.
+async function soloSinCapturar(cids, conteoIds) {
+  const cics = new Set(cids), conteos = new Set(conteoIds);
+  if (!Store.cloudConfigured) return { cics, conteos };
+  try {
+    const [caps, cs, ns] = await Promise.all([Store.consultar('capturas', 'cid', cids), Store.consultar('ciclicos', 'id', cids), Store.consultar('conteos', 'id', conteoIds)]);
+    caps.forEach(x => cics.delete(x.cid));
+    cs.forEach(x => { if (x.estado === 'terminado') cics.delete(x.id); });
+    ns.forEach(x => { if (!vacio(x.fisico)) conteos.delete(x.id); });
+    return { cics, conteos };
+  } catch (e) { console.warn('soloSinCapturar', e); return null; }
+}
+const SIN_REVISAR = 'No se quitó nada: necesito internet y tu sesión iniciada para confirmar que nadie los haya capturado en otro equipo.';
+const claveDia = (fecha, sku) => `${fecha}|${claveSku(sku)}`;
+// Cíclicos que salieron del plan, de un solo producto.
+const cicsDelPlan = () => Store.all('ciclicos').filter(c => c.origenPlan && c.tipo === 'producto' && c.skus?.length === 1);
+
+const crearCiclicosDelDia = (lista) => unaVez(() => crearCiclicosDelDia1(lista));
+async function crearCiclicosDelDia1(lista0) {
   if (!S.inv) return toast('Carga el inventario WMS en Archivos para crear los cíclicos.');
+  const lista = lista0.map(c => Store.get('conteos', c.id)).filter(Boolean);
   const sinFis = lista.filter(c => vacio(c.fisico));
-  const pend = sinFis.filter(c => !conCic(c) && !c.noRealizable);
+  const pend0 = sinFis.filter(c => !conCic(c) && !c.noRealizable);
+  // Sin existencias (o solo merma): no se hace cíclico, se avisa y queda anotado en el plan.
+  const sinEx = pend0.map(c => ({ ...c, m: sinExistencia(c.sku) })).filter(c => c.m);
+  // Un cíclico por producto y día, aunque el conteo esté repetido en el plan.
+  const listos = new Set(lista.filter(c => !vacio(c.fisico) || conCic(c)).map(c => claveDia(c.fecha, c.sku)));
+  const pend = pend0.filter(c => { const k = claveDia(c.fecha, c.sku); if (sinExistencia(c.sku) || listos.has(k)) return false; listos.add(k); return true; });
+  const anotar = pend0.filter(c => (c.sinExist || '') !== sinExistencia(c.sku)).map(c => ({ ...c, sinExist: sinExistencia(c.sku) }));
+  if (anotar.length) await Store.putMany('conteos', anotar);
+  const avisar = (txt) => void (sinEx.length
+    ? dialog(txt, `<p><b>No hay existencias, sin cíclico (${sinEx.length}):</b></p><div class="hint" style="margin:0">${listaSinEx(sinEx)}</div>`, [{ label: 'Entendido', cls: 'pri' }])
+    : toast(txt, 4500));
   if (!pend.length) {
     const conC = sinFis.filter(conCic).length, mov = sinFis.filter(c => !conCic(c) && c.noRealizable).length;
     if (!lista.length) return toast('Este día no tiene conteos en el plan.');
+    if (sinEx.length) return avisar('No se crearon cíclicos nuevos');
     return toast([lista.length - sinFis.length ? `${lista.length - sinFis.length} ya contado(s)` : '', conC ? `${conC} ya con cíclico (búscalos en Captura → Todos)` : '', mov ? `${mov} marcado(s) en movimiento: usa “Quitar marcas” si sí se pueden contar` : ''].filter(Boolean).join(' · ') || 'No hay conteos pendientes en este día.', 6000);
   }
-  const cics = [], refs = new Map(), sinInv = [];
-  for (const c of pend) {
+  const conCap = cidsConCaptura(), previos = new Map();
+  cicsDelPlan().forEach(x => { const k = claveDia(x.fecha, x.skus[0]), a = previos.get(k); if (!a || valorCic(x, conCap) > valorCic(a, conCap)) previos.set(k, x); });
+  const cics = [], refs = new Map(), sinInv = [], terminados = [];
+  let reusados = 0;
+  for (const c0 of pend) {
+    const c = Store.get('conteos', c0.id);
+    // Si ya había un cíclico de ese producto para ese día, se usa ese en lugar de hacer otro.
+    const previo = previos.get(claveDia(c.fecha, c.sku));
+    if (previo) {
+      const p = { ...previo }; cics.push(p); refs.set(p.id, [c]); reusados++;
+      if (p.estado === 'terminado') terminados.push(p);
+      continue;
+    }
     const todas = filtrarInventario(S.inv.rows, { tipo: 'producto', skus: [c.sku] }, S.rules, cuentaMerma());
     const fuera = mermaFuera();
     const rows = fuera ? todas.filter(r => !S.rules.isMerma(r.ubicacion)) : todas;
-    if (!todas.length) { sinInv.push(c.sku); }
+    if (!todas.some(r => !S.rules.isMerma(r.ubicacion))) sinInv.push(c.sku);
     const cic = construirCiclico({ tipo: 'producto', criterio: { tipo: 'producto', skus: [c.sku] }, rows, skus: [c.sku], titulo: c.producto || c.sku, fecha: c.fecha, contador: '', ciego: false, includeMerma: cuentaMerma() && !fuera });
     if (fuera) cic.mermaRows = todas.filter(r => S.rules.isMerma(r.ubicacion)).map(slimRow);
     cic.origenPlan = true;
     cics.push(cic); refs.set(cic.id, [c]);
   }
   await guardarCiclicosConPlan(cics, (cic) => refs.get(cic.id));
-  toast(`${cics.length} cíclico(s) creados para ${fechaLarga(pend[0].fecha)}.${sinInv.length ? ` ${sinInv.length} sin tarimas en el WMS (se capturan como “encontrado”).` : ''}`, 4500);
+  for (const p of terminados) await volcarAlPlan(p);
+  avisar(`${cics.length - reusados} cíclico(s) creados para ${fechaLarga(pend[0].fecha)}.${reusados ? ` ${reusados} ya existían y se usaron esos.` : ''}${sinInv.length ? ` ${sinInv.length} sin tarimas en el WMS (se capturan como “encontrado”).` : ''}`);
+}
+
+// ---- Repetidos y sobrantes: solo se quita lo que nadie ha capturado ----
+// Cuál se queda cuando hay varios: terminado, luego con capturas, luego el ligado al plan.
+function valorCic(x, conCap) {
+  return (x.estado === 'terminado' ? 4 : 0) + (conCap.has(x.id) ? 2 : 0) + ((x.planRefs || []).some(id => Store.get('conteos', id)?.ciclicoId === x.id) ? 1 : 0);
+}
+function buscarRepetidos() {
+  const conCap = cidsConCaptura(), hoy = today(), g = new Map();
+  const de = (k) => { let o = g.get(k); if (!o) g.set(k, o = { cics: [], conteos: [] }); return o; };
+  cicsDelPlan().forEach(x => de(claveDia(x.fecha, x.skus[0])).cics.push(x));
+  Store.all('conteos').forEach(c => { if (c.fecha && c.sku) de(claveDia(c.fecha, c.sku)).conteos.push(c); });
+  const out = { cics: [], conteos: [], ligar: [] };
+  const libre = (x) => x.estado !== 'terminado' && !conCap.has(x.id);
+  for (const { cics, conteos } of g.values()) {
+    if (!cics.length && conteos.length < 2) continue;
+    cics.sort((a, b) => valorCic(b, conCap) - valorCic(a, conCap) || a.creado - b.creado);
+    let queda = cics[0] || null;
+    cics.slice(1).filter(libre).forEach(x => out.cics.push({ x, por: 'repetido' }));
+    if (queda && libre(queda)) {
+      const por = !conteos.length ? 'ya no está en el plan' : queda.fecha >= hoy && S.inv && sinExistencia(queda.skus[0]) ? txtSinEx(sinExistencia(queda.skus[0])) : '';
+      if (por) { out.cics.push({ x: queda, por }); queda = null; }
+    }
+    const valor = (c) => (!vacio(c.fisico) ? 8 : 0) + (queda && c.ciclicoId === queda.id ? 4 : 0) + (c.origen === 'importado' ? 2 : 0) + (c.origen === 'agregado' ? 1 : 0);
+    const orden = [...conteos].sort((a, b) => valor(b) - valor(a) || String(a.id).localeCompare(String(b.id)));
+    // Un conteo ligado a un cíclico con capturas (o de otro tipo, hecho a mano) no se toca.
+    const quitables = orden.slice(1).filter(c => { if (!vacio(c.fisico)) return false; const x = conCic(c) ? Store.get('ciclicos', c.ciclicoId) : null; return !x || x.id === queda?.id || (x.origenPlan && libre(x)); });
+    out.conteos.push(...quitables);
+    const c = orden[0];
+    if (c && queda && vacio(c.fisico) && c.ciclicoId !== queda.id && !(conCic(c) && conCap.has(c.ciclicoId))) out.ligar.push({ c, x: queda });
+  }
+  return out;
+}
+function avisoRepetidos() {
+  const r = buscarRepetidos();
+  if (!r.cics.length && !r.conteos.length) return '';
+  return `<div class="banner"><div class="grow"><b class="ib">${IC('bell')} Hay ${[r.cics.length ? `${r.cics.length} cíclico(s)` : '', r.conteos.length ? `${r.conteos.length} conteo(s) del plan` : ''].filter(Boolean).join(' y ')} de más, sin capturar</b>
+    <div class="hint" style="margin:4px 0 0">Repetidos el mismo día, fuera del plan o sin existencias.</div></div>
+    <button class="btn pri" id="btnRepetidos">Revisar</button></div>`;
+}
+function bindRepetidos() { const b = $('#btnRepetidos'); if (b) b.onclick = revisarRepetidos; }
+async function revisarRepetidos() {
+  const r = buscarRepetidos();
+  const li = (l) => `<div class="hint" style="margin:4px 0 12px;max-height:30vh;overflow:auto">${l.join('<br>')}</div>`;
+  const fila = (f, sku, t, por) => `${h(fechaCorta(f))} · ${h(sku)} ${h(t)}${por ? ` · <b>${h(por)}</b>` : ''}`;
+  const ok = await confirmar('Quitar lo que está de más', `<p>Solo se quita lo que nadie ha capturado. De cada repetido se queda uno, y lo contado no se toca.</p>
+    ${r.cics.length ? `<b>${r.cics.length} cíclico(s)</b>${li(r.cics.sort((a, b) => a.x.fecha.localeCompare(b.x.fecha)).map(({ x, por }) => fila(x.fecha, x.skus[0], x.titulo, por)))}` : ''}
+    ${r.conteos.length ? `<b>${r.conteos.length} conteo(s) repetidos en el plan</b>${li(r.conteos.map(c => fila(c.fecha, c.sku, c.producto, '')))}` : ''}`, 'Quitar', 'danger');
+  if (!ok) return;
+  await unaVez(async () => {
+    const f = buscarRepetidos();   // pudo llegar una captura mientras la ventana estaba abierta
+    const vistos = new Set([...r.cics.map(o => o.x.id), ...r.conteos.map(c => c.id)]);
+    const cand = f.conteos.filter(c => vistos.has(c.id));
+    const cids = [...new Set([...f.cics.filter(o => vistos.has(o.x.id)).map(o => o.x.id), ...cand.map(c => c.ciclicoId).filter(Boolean)])];
+    const v = await soloSinCapturar(cids, cand.map(c => c.id));
+    if (!v) return toast(SIN_REVISAR, 7000);
+    const cics = f.cics.map(o => o.x.id).filter(id => vistos.has(id) && v.cics.has(id)), fuera = new Set(cics);
+    const queda = new Set(f.cics.map(o => o.x.id).filter(id => !fuera.has(id)));   // resultó capturado en otro equipo
+    const conteos = cand.filter(c => v.conteos.has(c.id) && !queda.has(c.ciclicoId)).map(c => c.id), quitados = new Set(conteos);
+    const upd = new Map();
+    Store.all('conteos').forEach(c => { if (fuera.has(c.ciclicoId) && !quitados.has(c.id)) upd.set(c.id, { ...c, ciclicoId: null }); });
+    const lig = f.ligar.filter(o => !quitados.has(o.c.id) && !fuera.has(o.x.id));
+    lig.forEach(({ c, x }) => upd.set(c.id, { ...(upd.get(c.id) || c), ciclicoId: x.id }));
+    if (conteos.length) await Store.delMany('conteos', conteos);
+    if (upd.size) await Store.putMany('conteos', [...upd.values()]);
+    if (lig.length) await Store.putMany('ciclicos', lig.map(({ c, x }) => ({ ...x, planRefs: [c.id] })));
+    if (cics.length) await Store.delMany('ciclicos', cics);
+    for (const { x } of lig) if (x.estado === 'terminado') await volcarAlPlan(Store.get('ciclicos', x.id));
+    toast(`Listo: se quitaron ${cics.length} cíclico(s) y ${conteos.length} conteo(s) de más.`, 4500);
+  });
+}
+// Productos que no venían en el Excel del plan y siguen sin capturar.
+function extrasDelDia(lista) {
+  const conCap = cidsConCaptura();
+  return lista.filter(c => c.origen === 'nuevo' && vacio(c.fisico) && !(conCic(c) && (conCap.has(c.ciclicoId) || Store.get('ciclicos', c.ciclicoId).estado === 'terminado')));
+}
+async function quitarExtras(lista) {
+  const l = extrasDelDia(lista); if (!l.length) return;
+  if (!await confirmar('Quitar productos que no venían en tu Excel', `<p>Se quitan de este día ${l.length} producto(s) y sus cíclicos sin capturar. Tu Excel y lo ya contado no se tocan.</p><div class="hint" style="margin:0">${l.map(c => `${h(c.sku)} ${h(c.producto)}`).join('<br>')}</div>`, 'Quitar', 'danger')) return;
+  const v = await soloSinCapturar(l.map(c => c.ciclicoId).filter(Boolean), l.map(c => c.id));
+  if (!v) return toast(SIN_REVISAR, 7000);
+  const q = extrasDelDia(l.map(c => Store.get('conteos', c.id)).filter(Boolean)).filter(c => v.conteos.has(c.id) && (!c.ciclicoId || v.cics.has(c.ciclicoId)));
+  const cids = q.filter(c => conCic(c) && Store.get('ciclicos', c.ciclicoId).origenPlan).map(c => c.ciclicoId);
+  await Store.delMany('conteos', q.map(c => c.id));
+  if (cids.length) await Store.delMany('ciclicos', cids);
+  toast(`${q.length} producto(s) quitados de este día.`);
 }
 
 // =====================================================================
@@ -1228,7 +1437,7 @@ function viewCapturaLista(v) {
   const card = (c) => {
     const p = progreso(c);
     return `<div class="cic" data-id="${c.id}"><div class="row" style="align-items:center"><div class="t1 grow">${h(c.titulo)}</div><span class="badge ${c.tipo === 'posicion' ? 'b-B' : 'b-A'}">${c.tipo === 'posicion' ? 'Rack' : 'Producto'}</span></div>
-      <div class="meta">${fechaLarga(c.fecha)}${c.contador ? ' · ' + h(c.contador) : ''} · ${c.rows.length} tarima(s)${p.extras ? ` · ${p.extras} encontrada(s)` : ''}</div>
+      <div class="meta">${c.tipo === 'producto' && c.skus?.length === 1 ? h(c.skus[0]) + ' · ' : ''}${fechaLarga(c.fecha)}${c.contador ? ' · ' + h(c.contador) : ''} · ${c.rows.length} tarima(s)${p.extras ? ` · ${p.extras} encontrada(s)` : ''}</div>
       <div class="prog"><i style="width:${p.total ? Math.round(p.done / p.total * 100) : 100}%"></i></div>
       <div class="meta">${p.done}/${p.total} capturadas${c.estado === 'terminado' ? ' · terminado' : ''}</div></div>`;
   };
@@ -1238,10 +1447,14 @@ function viewCapturaLista(v) {
     <a class="btn pri only-pc" href="#nuevo">${IC('plus')} Nuevo cíclico</a>
     ${term.length ? `<button class="btn only-pc" id="btnZip">${IC('download')} ZIP de terminados de hoy</button>` : ''}</div>
     ${soloHoy && otrosPend.length ? `<div class="msg warn row" style="align-items:center"><span class="grow">${IC('bell')} Tienes <b>${otrosPend.length}</b> cíclico(s) pendiente(s) de otros días${(() => { const ds = [...new Set(otrosPend.map(c => c.fecha))].sort(); return ds.length <= 3 ? ' (' + ds.map(fechaCorta).join(', ') + ')' : ''; })()}.</span><button class="btn xs" id="verTodos">Ver todos</button></div>` : ''}
+    ${avisoRepetidos()}
+    ${(() => { const l = Store.all('conteos').filter(c => c.fecha === hoy).map(c => ({ ...c, m: sinExDe(c) })).filter(c => c.m);
+      return l.length ? `<div class="msg info" style="white-space:normal"><b>Hoy sin existencias, sin cíclico:</b><br>${listaSinEx(l)}</div>` : ''; })()}
     ${abiertos.length ? `<div class="cic-list">${abiertos.map(card).join('')}</div>` : `<div class="card empty"><div class="big">${IC('done')}</div>${soloHoy ? 'No hay cíclicos abiertos para hoy.' : 'No hay cíclicos abiertos.'}<p class="hint">Créalos desde el Plan del día o en “Nuevo cíclico” (en la PC, donde está cargado el inventario).</p></div>`}
     ${term.length ? `<h3 style="margin:22px 0 10px">Terminados recientes</h3><div class="cic-list">${term.map(card).join('')}</div>` : ''}`;
   $$('.cic', v).forEach(el => el.onclick = () => location.hash = '#captura/' + el.dataset.id);
   $$('#capVista button', v).forEach(b => b.onclick = () => { S.cap.vista = b.dataset.v; render(); });
+  bindRepetidos();
   $('#verTodos') && ($('#verTodos').onclick = () => { S.cap.vista = 'todos'; render(); });
   $('#btnZip') && ($('#btnZip').onclick = () => zipTerminados(term.filter(termHoy)));
 }
@@ -1769,7 +1982,9 @@ function imprimirVarios(cics, enBlanco) {
   setTimeout(() => window.print(), 50);
 }
 
-function imprimirConteoCiegoDia(lista) {
+function imprimirConteoCiegoDia(lista0) {
+  const lista = lista0.filter(c => !sinExDe(c));   // sin existencias: no hay nada que contar
+  if (!lista.length) return toast('Los productos de este día no tienen existencias.');
   if (S.mach?.buf) {
     // con el formato subido: una hoja con todos los productos del día, con la cantidad del WMS
     return (async () => {
