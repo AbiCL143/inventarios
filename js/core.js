@@ -28,6 +28,15 @@ export const fechaCorta = (iso) => { const d = parseIso(iso); return `${DOW[d.ge
 export const fechaLarga = (iso) => { const d = parseIso(iso); return `${DOW[d.getDay()]} ${d.getDate()} de ${MES[d.getMonth()]}`; };
 export const nombreMes = (mk) => { const [y, m] = mk.split('-').map(Number); return `${MES[m - 1]} ${y}`; };
 
+// Descansos obligatorios de México (Ley Federal del Trabajo, art. 74). No incluye jornadas electorales.
+export function festivosMx(y) {
+  const lunes = (m, n) => { const d = new Date(y, m - 1, 1); d.setDate(1 + (8 - d.getDay()) % 7 + (n - 1) * 7); return isoDate(d); };
+  const l = [[`${y}-01-01`, 'Año Nuevo'], [lunes(2, 1), 'Constitución'], [lunes(3, 3), 'Benito Juárez'], [`${y}-05-01`, 'Día del Trabajo'], [`${y}-09-16`, 'Independencia'],
+    [lunes(11, 3), 'Revolución'], [`${y}-12-25`, 'Navidad']];
+  if ((y - 2024) % 6 === 0) l.push([`${y}-10-01`, 'Cambio de gobierno federal']);
+  return l.map(([fecha, nombre]) => ({ fecha, nombre })).sort((a, b) => a.fecha.localeCompare(b.fecha));
+}
+
 // Días hábiles (lunes a viernes, o lunes a sábado) del mes, a partir de `desde`, sin festivos.
 export function diasHabiles(mes, { desde = null, sabados = false, festivos = [] } = {}) {
   const [y, m] = mes.split('-').map(Number);
@@ -58,7 +67,8 @@ export const DEFAULT_AJUSTES = {
   },
   sabados: false,
   maxDia: 12,                 // máximo de cíclicos por día al generar el plan
-  festivos: [],
+  festivos: [],               // además de los oficiales, que ya vienen puestos (festivosMx)
+  festivosNo: [],             // oficiales que sí se trabajan
   contadores: [],
   causas: ['Sin diferencia (conteo exacto)', 'Error de captura en WMS', 'Producto mal ubicado', 'Resto sin licencia', 'Salida no registrada', 'Merma o daño no reportado', 'Pendiente de investigar', 'Error de captura en Existencias', 'Otro'],
   responsables: ['Mesa de Control', 'Inventarios', 'Almacén', 'Devoluciones', 'Embarques', 'Planeación'],
@@ -251,7 +261,7 @@ export function baseDe(conteo) {
 export function evaluar(conteo, abc) {
   const tol = (abc[conteo.clase] || abc.C).tolerancia;
   if (conteo.fisico === null || conteo.fisico === undefined || conteo.fisico === '') {
-    if (conteo.sinExist && !conteo.noRealizable) return { dif: null, exact: null, estatus: 'Sin existencias' };
+    if (conteo.sinExist && !conteo.noRealizable) return { dif: null, exact: 1, estatus: 'Sin existencias' };   // nada en sistema, nada que contar
     if (conteo.noRealizable) return { dif: null, exact: null, estatus: 'No realizable (en movimiento)' };
     return { dif: null, exact: null, estatus: conteo.fecha < today() ? 'Vencido' : 'Pendiente' };
   }
@@ -263,12 +273,13 @@ export function evaluar(conteo, abc) {
 }
 
 export function kpis(conteos, abc) {
-  const k = { prog: conteos.length, ejec: 0, exactos: 0, dentro: 0, fuera: 0, vencidos: 0, difAbs: 0, teorico: 0, porClase: {} };
+  const k = { prog: conteos.length, ejec: 0, sinEx: 0, exactos: 0, dentro: 0, fuera: 0, vencidos: 0, difAbs: 0, teorico: 0, porClase: {} };
   for (const c of conteos) {
     const e = evaluar(c, abc);
     const pc = k.porClase[c.clase] = k.porClase[c.clase] || { prog: 0, ejec: 0, exactos: 0, fuera: 0 };
     pc.prog++;
     if (e.estatus === 'Vencido') k.vencidos++;
+    if (e.estatus === 'Sin existencias') k.sinEx++;   // cumplido, pero no entra a la exactitud (ERI)
     if (e.dif === null) continue;
     k.ejec++; pc.ejec++;
     k.difAbs += Math.abs(e.dif); k.teorico += num(baseDe(c));
@@ -276,7 +287,7 @@ export function kpis(conteos, abc) {
     else if (e.estatus === 'Dentro de tolerancia') k.dentro++;
     else { k.fuera++; pc.fuera++; }
   }
-  k.cumpl = k.prog ? k.ejec / k.prog : 0;
+  k.cumpl = k.prog ? (k.ejec + k.sinEx) / k.prog : 0;
   k.eriReg = k.ejec ? k.exactos / k.ejec : null;
   k.eriPza = k.teorico ? 1 - k.difAbs / k.teorico : null;
   return k;
