@@ -134,6 +134,19 @@ export const Store = {
     if (meta && !meta._del) { const ids = [key]; for (let i = 0; i < (meta.partes || 0); i++) ids.push(`${key}~${i}`); await this.delMany('archivos', ids); }
   },
 
+  // Quita un archivo de un día anterior, aquí y en la nube. Antes le pregunta a la nube: si otro equipo
+  // ya cargó el de hoy, ese no se toca. Sin internet falla y se intenta después.
+  async quitarVencido(key) {
+    if (FIREBASE_CONFIG) {
+      const [meta] = await this.consultar('archivos', 'id', [key]);
+      if (meta && vencido(key, meta)) {
+        const ids = [key]; for (let i = 0; i < (meta.partes || 0); i++) ids.push(`${key}~${i}`);
+        await this.putMany('archivos', ids.map(id => ({ id, _del: true })));
+      }
+    }
+    if (vencido(key, await this.getFile(key))) await req2p(tx('files', 'readwrite').objectStore('files').delete(key));
+  },
+
   // ---- sesión ----
   signIn: () => cloud.signIn ? cloud.signIn() : Promise.reject(new Error('Firebase no está configurado')),
   signOut: () => cloud.signOut ? cloud.signOut() : Promise.resolve(),
@@ -332,6 +345,10 @@ async function subirArchivo(key, val) {
   for (let i = partes; i < (prev && !prev._del ? prev.partes : 0); i++) sobran.push(`${key}~${i}`);
   if (sobran.length) await Store.delMany('archivos', sobran);
 }
+// Archivos del día: al cambiar la fecha dejan de valer y no se vuelven a bajar ni a subir.
+export const DIARIOS = ['inventario', 'existencias', 'kardex'];
+const diaLocal = (ms) => { const d = new Date(ms || 0); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
+export const vencido = (key, o) => DIARIOS.includes(key) && !!o && diaLocal(o.fecha) < diaLocal(Date.now());
 let armando = false, otraVez = false;
 async function armarArchivos() {
   if (armando) { otraVez = true; return; }
@@ -343,12 +360,14 @@ async function armarArchivos() {
         if (meta.id.includes('~')) continue;
         if (meta._del) {
           const loc = await Store.getFile(meta.id);
-          if (loc && loc._ver && !meta._dirty) { await req2p(tx('files', 'readwrite').objectStore('files').delete(meta.id)); emit('files', [meta.id], true); }
+          if (loc && loc._ver && !meta._dirty && !((loc.fecha || 0) > (meta._upd || 0))) { await req2p(tx('files', 'readwrite').objectStore('files').delete(meta.id)); emit('files', [meta.id], true); }
           continue;
         }
-        if (!meta.ver) continue;
+        if (!meta.ver || vencido(meta.id, meta)) continue;
         const local = await Store.getFile(meta.id);
         if (local && local._ver === meta.ver) continue;
+        // Lo cargado aquí es más reciente que la copia de la nube (todavía no se sube): no se pisa.
+        if (local && (local.fecha || 0) > (meta.fecha || 0)) continue;
         const partes = [];
         for (let i = 0; i < meta.partes; i++) { const d = cache.archivos.get(`${meta.id}~${i}`); if (!d || d._del || d.ver !== meta.ver) { partes.length = 0; break; } partes.push(d.data); }
         if (partes.length !== meta.partes) continue;   // faltan partes: se arma cuando lleguen
@@ -368,7 +387,7 @@ async function armarArchivos() {
 async function compartirPendientes() {
   const keys = await req2p(tx('files').objectStore('files').getAllKeys());
   for (const key of keys) {
-    const local = await Store.getFile(key); if (!local) continue;
+    const local = await Store.getFile(key); if (!local || vencido(key, local)) continue;
     const meta = cache.archivos.get(key);
     if (meta && (meta._del || meta.ver === local._ver || (meta.fecha || 0) >= (local.fecha || 0))) continue;
     const val = local._ver ? local : { ...local, _ver: Date.now() + '-' + Math.random().toString(36).slice(2, 7) };

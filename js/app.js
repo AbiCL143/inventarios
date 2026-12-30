@@ -2,10 +2,10 @@
 // app.js — Cíclicos de Inventario (plan mensual, nuevo cíclico, captura
 // desde celular, impresión/Excel). Todo corre en el navegador.
 // =====================================================================
-import { Store } from './store.js';
+import { Store, DIARIOS, vencido } from './store.js';
 import {
   DEFAULT_AJUSTES, makeLocationRules, filtrarInventario, lotesParaSeleccion, construirCatalogo,
-  clasificarABC, planificar, festivosMx, evaluar, kpis, setBaseDif, diasHabiles, escapeHtml as h, num, fmt, pct, uid,
+  clasificarABC, planificar, festivosMx, evaluar, kpis, setBaseDif, diasHabiles, isoDate, escapeHtml as h, num, fmt, pct, uid,
   today, monthKey, fechaCorta, fechaLarga, nombreMes, normText, grupoRack,
 } from './core.js';
 
@@ -56,8 +56,13 @@ async function boot() {
   loadAjustes();
   const [inv, ex, mach, mov, kar] = await Promise.all([Store.getFile('inventario'), Store.getFile('existencias'), Store.getFile('machote'), Store.getFile('movimientos'), Store.getFile('kardex')]);
   S.inv = inv; S.ex = ex; S.mach = mach; S.mov = mov; S.kar = kar;
+  const quitados = apartarVencidos();
   aplicarCampoExistencia();
   recomputeCatalogo();
+  if (quitados) setTimeout(() => toast('Terminó el día: se quitaron los Excel anteriores. Carga los de hoy en Archivos y ajustes.', 6000), 800);
+  [3000, 15000, 60000].forEach(ms => setTimeout(limpiarVencidos, ms));
+  setInterval(cambioDeDia, 60000);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) cambioDeDia(); });
   setTimeout(() => anotarSinEx().catch(console.error), 4000);
   [6000, 30000, 120000].forEach(ms => setTimeout(() => regresarMovidos().catch(console.error), ms));
   setTimeout(() => repararCapturasOk().catch(console.error), 2500);
@@ -71,11 +76,17 @@ async function boot() {
   let pending = null;
   Store.on(async ({ col, ids, remote }) => {
     if (col === 'ajustes') { loadAjustes(); aplicarCampoExistencia(); recomputeCatalogo(); }
+    if (col === 'archivos' && remote && ids.includes('dia-' + today())) {
+      const t = leerCambios(), n = JSON.stringify(t);
+      if (cambiosHoy().length && n !== S._camVisto && faltaHoy()) toast(`Alerta: se volvieron a subir archivos y cambiaron ${cambiosHoy().length} producto(s) de hoy. Revisa los avisos del Plan.`, 9000);
+      S._camVisto = n;
+    }
+    if (col === 'archivos' && remote && ids.some(i => i.startsWith('dia-'))) { clearTimeout(pending); pending = setTimeout(renderSeguro, 120); }
     if (col === 'archivos') return;   // partes de archivos: se avisan como 'files' cuando están completos
     if (col === 'files' && remote) {
       // llegó un archivo cargado en otro equipo o por otra cuenta
       const k = { inventario: 'inv', existencias: 'ex', machote: 'mach', movimientos: 'mov', formato: 'fmt', kardex: 'kar' };
-      for (const key of ids) if (k[key]) S[k[key]] = await Store.getFile(key);
+      for (const key of ids) if (k[key]) { const o = await Store.getFile(key); S[k[key]] = vencido(key, o) ? null : o; }
       aplicarCampoExistencia(); recomputeCatalogo();
       if (ids.includes('movimientos')) autoMov();
       clearTimeout(pending); pending = setTimeout(renderSeguro, 120);
@@ -167,7 +178,7 @@ function aplicarCampoExistencia() {
 
 // Existencia automática por SKU: WMS (inventario sin merma ni restos) y almacén/OK (archivo de existencias).
 function autoMap() {
-  if (S._ae && S._aeInv === S.inv && S._aeEx === S.ex && S._aeCampo === S.aj.campoExistencia) return S._ae;
+  if (S._ae && S._aeInv === S.inv && S._aeEx === S.ex && S._aeExL === S.exL && S._aeCampo === S.aj.campoExistencia) return S._ae;
   const m = new Map();
   const g = (k) => { let o = m.get(k); if (!o) m.set(k, o = { wms: 0, alm: 0 }); return o; };
   if (S.inv?.rows && S.rules) for (const r of S.inv.rows) {
@@ -176,8 +187,114 @@ function autoMap() {
   }
   const campo = S.aj.campoExistencia || 'almacen';
   if (S.exL) for (const l in S.exL) for (const x of S.exL[l]) if (x.sku) g(x.sku).alm += num(campo === 'ok' ? x.ok : x.almacen);
-  S._ae = m; S._aeInv = S.inv; S._aeEx = S.ex; S._aeCampo = S.aj.campoExistencia;
+  S._ae = m; S._aeInv = S.inv; S._aeEx = S.ex; S._aeExL = S.exL; S._aeCampo = S.aj.campoExistencia;
   return m;
+}
+// ---- Los Excel de WMS, existencias y Kardex solo sirven el día en que se cargan ----
+// Antes de quitarlos queda guardada la foto del día (WMS, almacén y sin existencias por producto), para
+// que el plan y las descargas de ese día sigan saliendo completos.
+const CLAVE_S = { inventario: 'inv', existencias: 'ex', kardex: 'kar' };
+const diaDeArchivo = (o) => isoDate(new Date(o.fecha || 0));
+function armarFoto() {
+  const o = {};
+  const m = autoMap();
+  for (const sku of new Set([...m.keys(), ...Store.all('conteos').map(c => c.sku)])) { const x = m.get(sku) || { wms: 0, alm: 0 }; o[sku] = [S.inv ? x.wms : null, S.ex ? x.alm : null, sinExistencia(sku)]; }
+  return JSON.stringify({ w: !!S.inv, a: !!S.ex, o });
+}
+const guardarFoto = (cambios) => (S.inv || S.ex) ? Store.put('archivos', { id: 'dia-' + today(), foto: armarFoto(), cambios: cambios ?? Store.get('archivos', 'dia-' + today())?.cambios ?? '' }) : null;
+// ---- Alerta: se volvió a subir un archivo y cambiaron productos del plan de hoy sin terminar ----
+const deHoy = () => Store.all('conteos').filter(c => c.fecha === today());
+const faltaHoy = () => deHoy().some(c => vacio(c.fisico) && !c.noRealizable && !sinExDe(c));
+// Cómo están los productos de hoy antes de cargar: [WMS, almacén, clase por rotación].
+function valoresHoy() {
+  const f = fotoDe(today()), cl = new Map(S.kar?.rot ? S.catalogo.map(c => [c.sku, c.clase]) : []), o = {};
+  deHoy().forEach(c => { const a = S.inv || S.ex || !f ? autoDe(c.sku) : { wms: f.w ? f.o[c.sku]?.[0] ?? 0 : null, alm: f.a ? f.o[c.sku]?.[1] ?? 0 : null }; o[c.sku] = [a.wms, a.alm, cl.get(c.sku) ?? null]; });
+  return o;
+}
+const leerCambios = () => { try { return JSON.parse(Store.get('archivos', 'dia-' + today())?.cambios || '{}'); } catch { return {}; } };
+// Junta los cambios del día: se compara contra el primer valor; si vuelve a quedar igual, sale de la lista.
+function juntarCambios(antes) {
+  const ahora = valoresHoy(), todo = leerCambios(), nuevos = [];
+  for (const sku in ahora) {
+    const a = antes[sku], b = ahora[sku]; if (!a) continue;
+    const dif = [0, 1, 2].filter(i => a[i] !== null && b[i] !== null && a[i] !== b[i]);
+    if (!dif.length) continue;
+    nuevos.push(sku);
+    const p = todo[sku] || [null, null, null];
+    dif.forEach(i => { const ini = p[i] ? p[i][0] : a[i]; p[i] = ini === b[i] ? null : [ini, b[i]]; });
+    if (p.some(Boolean)) todo[sku] = p; else delete todo[sku];
+  }
+  return { todo, nuevos };
+}
+const cambiosHoy = () => { const t = leerCambios(); return deHoy().filter(c => t[c.sku]).map(c => ({ c, p: t[c.sku] })).sort((a, b) => vacio(a.c.fisico) - vacio(b.c.fisico)); };
+async function verCambios(archivo = '') {
+  const l = cambiosHoy(); if (!l.length) return;
+  const cont = l.filter(x => !vacio(x.c.fisico)).length, cic = l.filter(x => vacio(x.c.fisico) && conCic(x.c)).length;
+  const v = (p, f = (x) => fmt(x, 2)) => p ? `${f(p[0])} → <b>${f(p[1])}</b>` : '<span class="muted">igual</span>';
+  const kar = l.some(x => x.p[2]);
+  await dialog('Cambiaron productos del plan de hoy', `<div class="msg warn" style="white-space:normal">${archivo ? `Con <b>${h(archivo)}</b> cambiaron datos` : 'Al volver a subir archivos cambiaron datos'} de <b>${l.length} producto(s)</b> de hoy y el plan del día no está terminado.</div>
+    ${cont ? `<p><b>${cont} ya contado(s)</b>: se conserva el conteo con las existencias que tenía. Revisa si hay que volver a contarlos.</p>` : ''}
+    ${cic ? `<p><b>${cic} con cíclico ya creado</b>: en Captura siguen las tarimas de antes.</p>` : ''}
+    <div class="tbl-wrap"><table class="t" id="tblCambios"><thead><tr><th>Producto</th><th>WMS</th><th>${h(nomCampo())}</th>${kar ? '<th>Clase</th>' : ''}</tr></thead><tbody>
+    ${l.map(({ c, p }) => `<tr><td style="white-space:normal">${h(c.producto)}<div class="hint" style="margin:0">${h(c.sku)} · ${!vacio(c.fisico) ? `<b>Contado: ${fmt(c.fisico, 2)}</b>` : conCic(c) ? 'Con cíclico' : 'Pendiente'}</div></td><td>${v(p[0])}</td><td>${v(p[1])}</td>${kar ? `<td>${v(p[2], h)}</td>` : ''}</tr>`).join('')}</tbody></table></div>`,
+    [{ label: 'Entendido', cls: 'pri' }]);
+}
+const _fotos = new Map();
+function fotoDe(fecha) {
+  const d = Store.get('archivos', 'dia-' + fecha); if (!d?.foto) return null;
+  let f = _fotos.get(fecha); if (!f || f.t !== d.foto) { f = { t: d.foto, v: JSON.parse(d.foto) }; _fotos.set(fecha, f); }
+  return f.v;
+}
+// Existencias de un producto en el día del conteo: las de ese día si ya pasó, o las cargadas hoy.
+function autoDia(sku, fecha) {
+  const f = fecha < today() ? fotoDe(fecha) : null; if (!f) return autoDe(sku);
+  const x = f.o[sku] || [0, 0]; return { wms: f.w ? x[0] : null, alm: f.a ? x[1] : null };
+}
+function sinExDia(sku, fecha) { const f = fecha < today() ? fotoDe(fecha) : null; return f ? (f.o[sku] ? f.o[sku][2] : 'nada') : null; }
+// Deja de usar lo que se cargó otro día. Se borra de verdad en limpiarVencidos().
+function apartarVencidos() {
+  const v = DIARIOS.filter(k => vencido(k, S[CLAVE_S[k]])); if (!v.length) return 0;
+  aplicarCampoExistencia();
+  const base = S[CLAVE_S[v.find(k => k !== 'kardex')]], dia = base ? diaDeArchivo(base) : '';
+  if (dia && !Store.get('archivos', 'dia-' + dia)) {
+    const inv = S.inv, ex = S.ex;   // solo cuenta lo que se cargó ese mismo día
+    if (inv && diaDeArchivo(inv) !== dia) S.inv = null;
+    if (ex && diaDeArchivo(ex) !== dia) S.ex = null;
+    aplicarCampoExistencia();
+    S._fotoPend = { id: 'dia-' + dia, foto: armarFoto() };
+    S.inv = inv; S.ex = ex;
+  }
+  v.forEach(k => { S[CLAVE_S[k]] = null; });
+  aplicarCampoExistencia();
+  return v.length;
+}
+async function limpiarVencidos() {
+  if (S._limpiando) return; S._limpiando = true;
+  try {
+    const f = S._fotoPend;
+    if (f) {
+      const ya = Store.get('archivos', f.id) || (Store.cloudConfigured && (await Store.consultar('archivos', 'id', [f.id])).length);
+      if (!ya) await Store.put('archivos', f);
+      S._fotoPend = null; renderSeguro();
+    }
+    for (const k of DIARIOS) if (vencido(k, await Store.getFile(k))) await Store.quitarVencido(k);
+  } catch (e) { console.warn('Se quitarán después', e.message); }   // sin internet o sin sesión: ya no se usan y se borran al conectarse
+  finally { S._limpiando = false; }
+}
+function cambioDeDia() {
+  if (apartarVencidos()) {
+    recomputeCatalogo(); renderSeguro();
+    toast('Terminó el día: se quitaron los Excel de Kardex, existencias y WMS. Carga los nuevos en Archivos y ajustes.', 7000);
+  }
+  limpiarVencidos();
+}
+
+// Qué Excel de existencias se está usando, para notar si no es el de hoy.
+function notaEx() {
+  if (!S.ex || !S.inv) return `<p class="hint" id="notaEx" style="margin:4px 0 0"><b>Falta cargar ${!S.ex && !S.inv ? 'las existencias y el WMS' : !S.ex ? 'las existencias' : 'el WMS'} de hoy.</b> <a href="#archivos">Cargar</a></p>`;
+  const c = new Date(S.ex.fecha), hoyMismo = c.toDateString() === new Date().toDateString();
+  const t = `Existencias: ${h(S.ex.nombre)}, cargado ${hoyMismo ? 'hoy' : 'el ' + c.toLocaleDateString('es-MX', { day: 'numeric', month: 'long' })} a las ${c.toLocaleTimeString('es-MX', { hour: '2-digit', minute: '2-digit' })}${S.ex.por ? ` por ${h(S.ex.por)}` : ''}${S.ex.hastaDia ? `, con movimientos hasta el ${fDMA(S.ex.hastaDia)}` : ''}.`;
+  return `<p class="hint" id="notaEx" style="margin:4px 0 0">${hoyMismo ? t : `<b style="color:var(--red,#b42318)">No es de hoy.</b> ${t} <a href="#archivos">Cargar el de hoy</a>`}</p>`;
 }
 function autoDe(sku) {
   const o = autoMap().get(sku);
@@ -212,6 +329,7 @@ const txtSinEx = (m) => m === 'merma' ? 'solo tiene merma' : 'sin existencias en
 // De hoy en adelante se revisa con los archivos cargados; en días pasados vale lo que se anotó ese día.
 function sinExDe(c) {
   if (!vacio(c.fisico) || c.noRealizable || conCic(c)) return '';
+  const f = c.sinExist ? null : sinExDia(c.sku, c.fecha); if (f !== null) return f;
   if (!S.inv) return c.sinExist || '';
   return c.fecha >= today() ? sinExistencia(c.sku) : (c.sinExist || sinExistencia(c.sku));
 }
@@ -226,7 +344,7 @@ const yaReemplazado = (c) => Store.all('conteos').find(x => x.fecha === c.fecha 
 const listaSinEx = (l) => l.map(c => `${h(c.sku)} ${h(c.producto)} (${txtSinEx(c.m)})`).join('<br>');
 function conAuto(c) {
   // Lo ya contado conserva sus datos; lo automático solo llena lo pendiente.
-  const a = vacio(c.fisico) ? autoDe(c.sku) : { wms: null, alm: null };
+  const a = vacio(c.fisico) ? autoDia(c.sku, c.fecha) : { wms: null, alm: null };
   return { ...c, wms: vacio(c.wms) ? a.wms : c.wms, alm: vacio(c.alm) ? a.alm : c.alm, _autoW: vacio(c.wms) && a.wms !== null, _autoA: vacio(c.alm) && a.alm !== null, sinExist: sinExDe(c) };
 }
 // Si el conteo se hace después de su fecha programada, se anota en observaciones.
@@ -274,8 +392,9 @@ function render() {
   const r = route();
   $$('#tabs a').forEach(a => a.classList.toggle('on', a.dataset.r === (r.name === 'cap-det' ? 'captura' : r.name)));
   const v = $('#view');
-  const fn = { plan: viewPlan, nuevo: viewNuevo, captura: viewCapturaLista, 'cap-det': viewCapturaDetalle, archivos: viewArchivos }[r.name] || viewPlan;
+  const fn = { plan: viewPlan, nuevo: viewNuevo, captura: viewCapturaLista, descargas: viewDescargas, 'cap-det': viewCapturaDetalle, archivos: viewArchivos }[r.name] || viewPlan;
   const y = window.scrollY;
+  if (r.name !== 'archivos') S._fileMsg = '';
   fn(v, r);
   if (r.name === S._lastRoute) window.scrollTo(0, y);
   S._lastRoute = r.name;
@@ -425,7 +544,7 @@ function viewPlan(v) {
   const dl = S.dia ? new Date(S.dia + 'T12:00:00').toLocaleDateString('es-MX', { weekday: 'long', day: 'numeric', month: 'long' }) : '';
   html += `<div class="card dia">
     <div class="dia-head">
-      <div class="grow"><h2>Conteo del día ${chip}${(() => { const n = lista.filter(sinExDe).length; return n ? ` <button class="dchip se" id="chipSE">${n} sin existencias</button>` : ''; })()}</h2><p>${h(dl.replace(/^./, x => x.toUpperCase()))} · ${lista.length} producto(s) programado(s)</p></div>
+      <div class="grow"><h2>Conteo del día ${chip}${(() => { const n = lista.filter(sinExDe).length; return n ? ` <button class="dchip se" id="chipSE">${n} sin existencias</button>` : ''; })()}</h2><p>${h(dl.replace(/^./, x => x.toUpperCase()))} · ${lista.length} producto(s) programado(s)</p>${notaEx()}</div>
       <div class="dia-actions">
         <button class="btn pri" id="btnCicDia">${IC('plus')} Crear cíclicos</button>
         <button class="btn" id="btnCiegoDia">${IC('printer')} Conteo ciego</button>
@@ -449,11 +568,13 @@ function viewPlan(v) {
   </div>`;
 
   // ---- avisos: todos juntos y cerrados; se abren al tocarlos ----
+  const nCam = S.dia === today() ? cambiosHoy().length : 0;
   const nMov = lista.filter(c => c.noRealizable).length, nExtra = plan.importado ? extrasDelDia(lista).length : 0;
   const nReg = plan.importado ? lista.filter(c => c.origen === 'regenerado' && vacio(c.fisico)).length : 0;
   html = html.replace('<!--avisos-->', () => panelAvisos([
     !S.catalogo.length && { t: 'Carga el archivo de existencias para detectar productos nuevos.', b: `<a class="btn xs" href="#archivos">Archivos</a>` },
     nuevos.length && { t: `<b>${nuevos.length} producto(s) con existencia</b> no están en el plan.<div class="hint">${nuevos.slice(0, 6).map(c => h(c.producto)).join(' · ')}${nuevos.length > 6 ? '…' : ''}</div>`, b: `<button class="btn xs" id="btnAddNuevos">Agregar al plan</button><button class="btn xs ghost" id="btnIgnNuevos">Ignorar</button>` },
+    nCam > 0 && { t: `<b>${nCam} producto(s) de hoy</b> cambiaron al volver a subir archivos.`, b: `<button class="btn xs" id="btnCambios">Ver cambios</button>` },
     avisoRepetidos(),
     nExtra && { t: `<b>${nExtra} producto(s) de este día</b> no venían en tu Excel (etiqueta “nuevo”).`, b: `<button class="btn xs" id="btnQuitExtra">Quitar los de este día</button>` },
     nReg && { t: `${nReg} conteo(s) de este día los repartió la app, no tu Excel. Para volver a tu Excel, súbelo otra vez.` },
@@ -567,7 +688,7 @@ function bindPlanTable(v) {
     if (f === 'fisico') {
       if (val !== null) {
         delete nc.noRealizable;
-        const a = autoDe(c.sku);
+        const a = autoDia(c.sku, c.fecha);
         if (vacio(nc.wms) && a.wms !== null) nc.wms = a.wms;   // foto del WMS al momento del conteo
         if (vacio(nc.alm) && a.alm !== null) nc.alm = a.alm;
         if (!nc.fechaReal) nc.fechaReal = today();
@@ -721,7 +842,7 @@ async function agregarAlDia(mes, fecha) {
 }
 
 const fDMA = (f) => `${f.slice(8, 10)}/${f.slice(5, 7)}/${f.slice(0, 4)}`;
-const VERSION_APP = 45;   // súbela junto con VERSION de sw.js
+const VERSION_APP = 47;   // súbela junto con VERSION de sw.js
 const maxDia = () => Math.max(1, Math.round(num(S.aj.maxDia)) || 12);
 // Lo que ya está puesto en el mes: cuántos por día y en qué días está cada producto.
 function yaPuesto(conteos) {
@@ -1114,9 +1235,92 @@ async function repartirDeNuevo(mes) {
   toast(`Listo: ${borrar.length} pendientes reacomodados como ${nuevos.length} conteos.${sinLugar.length ? ` ${sinLugar.length} producto(s) quedaron fuera.` : ''}`, 5000);
 }
 
+// =====================================================================
+// DESCARGAS: Excel por día, semana, producto o días elegidos; el del mes va siempre aparte
+// =====================================================================
+const masDias = (f, n) => { const [y, m, d] = f.split('-').map(Number); return isoDate(new Date(y, m - 1, d + n)); };
+const lunesDe = (f) => { const [y, m, d] = f.split('-').map(Number); return masDias(f, -((new Date(y, m - 1, d).getDay() + 6) % 7)); };
+function selDescarga() {
+  const D = S.desc, todos = Store.all('conteos').sort((a, b) => a.fecha.localeCompare(b.fecha) || String(a.clase).localeCompare(String(b.clase)) || String(a.sku).localeCompare(String(b.sku)));
+  if (D.modo === 'dia') return { l: todos.filter(c => c.fecha === D.dia), t: fechaLarga(D.dia), f: D.dia };
+  if (D.modo === 'semana') { const a = lunesDe(D.semana), b = masDias(a, 6); return { l: todos.filter(c => c.fecha >= a && c.fecha <= b), t: `Semana del ${fDMA(a)} al ${fDMA(b)}`, f: `Semana_${a}_al_${b}` }; }
+  if (D.modo === 'producto') {
+    const per = D.per ? nombreMes(D.per) : 'todos los meses';
+    return { l: todos.filter(c => D.skus.includes(c.sku) && (!D.per || c.fecha.slice(0, 7) === D.per)), t: `${D.skus.length === 1 ? D.skus[0] : D.skus.length + ' productos'}, ${per}`, f: `${D.skus.length === 1 ? 'Producto_' + D.skus[0].replace(/[^\w-]+/g, '_') : D.skus.length + '_productos'}_${D.per || 'todos'}` };
+  }
+  const ds = [...D.dias].sort();
+  return { l: todos.filter(c => D.dias.has(c.fecha)), t: `${ds.length} día(s): ${ds.map(fDMA).join(', ')}`, f: ds.length === 1 ? ds[0] : `${ds.length}_dias_${ds[0]}_al_${ds.at(-1)}` };
+}
+function viewDescargas(v) {
+  const hoy = today();
+  // La fecha vuelve a hoy cuando cambia el día.
+  if (!S.desc || S.desc.hoy !== hoy) S.desc = { hoy, modo: 'dia', dia: hoy, semana: hoy, skus: [], per: monthKey(), dias: new Set(), mesP: monthKey(), mes: monthKey() };
+  const D = S.desc, todos = Store.all('conteos');
+  const meses = [...new Set([monthKey(), ...todos.map(c => c.fecha.slice(0, 7))])].sort().reverse();
+  const prods = new Map(); todos.forEach(c => { if (!prods.has(c.sku)) prods.set(c.sku, c.producto || ''); });
+  let campo = '';
+  if (D.modo === 'dia') campo = `<label class="field">Día<input type="date" id="dDia" value="${D.dia}"></label>`;
+  if (D.modo === 'semana') { const a = lunesDe(D.semana); campo = `<label class="field">Un día de esa semana<input type="date" id="dSem" value="${D.semana}"></label><p class="hint">Del ${fechaLarga(a)} al ${fechaLarga(masDias(a, 6))}.</p>`; }
+  if (D.modo === 'producto') campo = `<div class="row"><label class="field grow">Producto o código<input type="text" id="dProd" list="dlDesc" placeholder="Escribe y elige de la lista" autocomplete="off"></label>
+      <label class="field">Periodo<select id="dPer"><option value="">Todos los meses</option>${meses.map(m => `<option value="${m}" ${D.per === m ? 'selected' : ''}>${h(nombreMes(m))}</option>`).join('')}</select></label></div>
+    <datalist id="dlDesc">${[...prods].map(([s, p]) => `<option value="${h(s)}">${h(p)}</option>`).join('')}</datalist>
+    <div class="chips">${D.skus.map(s => `<span class="chip">${h(prods.get(s) || s)} <button data-qsku="${h(s)}" aria-label="Quitar">×</button></span>`).join('')}</div>`;
+  if (D.modo === 'dias') {
+    const n = new Map(); todos.forEach(c => { if (c.fecha.slice(0, 7) === D.mesP) n.set(c.fecha, (n.get(c.fecha) || 0) + 1); });
+    const ds = [...new Set([...n.keys()])].sort();
+    campo = `<label class="field">Mes<select id="dMesP">${meses.map(m => `<option value="${m}" ${D.mesP === m ? 'selected' : ''}>${h(nombreMes(m))}</option>`).join('')}</select></label>
+      <p class="hint">Toca los días que quieras. Puedes combinar días de varios meses.</p>
+      <div class="desc-dias">${ds.map(f => `<button class="btn xs ${D.dias.has(f) ? 'pri' : ''}" data-df="${f}" aria-pressed="${D.dias.has(f)}">${h(fechaCorta(f))} <small>(${n.get(f)})</small></button>`).join('') || '<span class="hint">No hay conteos en ese mes.</span>'}</div>
+      ${D.dias.size ? `<p class="hint">Elegidos: ${[...D.dias].sort().map(fDMA).join(', ')} <button class="lnk" id="dLimpia">Quitar todos</button></p>` : ''}`;
+  }
+  const r = selDescarga(), hechos = r.l.filter(c => !vacio(c.fisico)).length;
+  const falta = D.modo === 'producto' && !D.skus.length ? 'Elige al menos un producto.' : D.modo === 'dias' && !D.dias.size ? 'Elige al menos un día.' : !r.l.length ? 'No hay conteos para esta selección.' : '';
+  const nMes = conteosDe(D.mes).length;
+  v.innerHTML = `
+  <div class="card"><h2>Descargas</h2>
+    <div class="seg desc-seg" style="margin:4px 0 12px">${[['dia', 'Por día'], ['semana', 'Por semana'], ['producto', 'Por producto'], ['dias', 'Personalizado']].map(([k, t]) => `<button data-dm="${k}" class="${D.modo === k ? 'on' : ''}">${t}</button>`).join('')}</div>
+    ${campo}
+    <div class="row" style="align-items:center;margin-top:12px"><span class="grow" id="dRes">${falta || `<b>${r.l.length}</b> conteo(s), ${hechos} con físico.`}</span>
+      <button class="btn pri big" id="dBaja" ${falta ? 'disabled' : ''}>${IC('download')} Descargar Excel</button></div></div>
+  <div class="card"><h2>Excel del mes</h2>
+    <div class="row" style="align-items:flex-end"><label class="field">Mes<select id="dMes">${meses.map(m => `<option value="${m}" ${D.mes === m ? 'selected' : ''}>${h(nombreMes(m))}</option>`).join('')}</select></label>
+      <span class="grow hint">${nMes ? `${nMes} conteo(s).` : 'Ese mes no tiene plan.'}</span>
+      <button class="btn big" id="dBajaMes" ${nMes ? '' : 'disabled'}>${IC('download')} Descargar mes</button></div></div>`;
+  const on = (id, ev, fn) => { const e = $(id, v); if (e) e[ev] = fn; };
+  $$('[data-dm]', v).forEach(b => b.onclick = () => { D.modo = b.dataset.dm; render(); });
+  on('#dDia', 'onchange', e => { if (e.target.value) D.dia = e.target.value; render(); });
+  on('#dSem', 'onchange', e => { if (e.target.value) D.semana = e.target.value; render(); });
+  on('#dPer', 'onchange', e => { D.per = e.target.value; render(); });
+  on('#dMesP', 'onchange', e => { D.mesP = e.target.value; render(); });
+  on('#dMes', 'onchange', e => { D.mes = e.target.value; render(); });
+  on('#dLimpia', 'onclick', () => { D.dias.clear(); render(); });
+  $$('[data-df]', v).forEach(b => b.onclick = () => { const f = b.dataset.df; if (!D.dias.delete(f)) D.dias.add(f); render(); });
+  $$('[data-qsku]', v).forEach(b => b.onclick = () => { D.skus = D.skus.filter(s => s !== b.dataset.qsku); render(); });
+  const meter = (avisa) => {
+    const q = $('#dProd').value.trim(); if (!q) return;
+    let s = prods.has(q) ? q : null;
+    if (!s && avisa) { const n = normText(q), m = [...prods].filter(([a, p]) => normText(a).includes(n) || normText(p).includes(n)); if (m.length === 1) s = m[0][0]; else return toast(m.length ? `${m.length} productos coinciden: elige uno de la lista.` : 'No encontré ese producto en los conteos.'); }
+    if (!s) return;
+    if (!D.skus.includes(s)) D.skus.push(s);
+    $('#dProd').value = ''; $('#dProd').blur(); render();
+  };
+  on('#dProd', 'oninput', () => meter(false));
+  on('#dProd', 'onkeydown', e => { if (e.key === 'Enter') { e.preventDefault(); meter(true); } });
+  on('#dBaja', 'onclick', () => bajarSeleccion().catch(e => { console.error(e); toast('No se pudo descargar: ' + e.message, 5000); }));
+  on('#dBajaMes', 'onclick', () => exportarPlanXlsx(D.mes).catch(e => { console.error(e); toast('No se pudo descargar: ' + e.message, 5000); }));
+}
+async function bajarSeleccion() {
+  const { l, t, f } = selDescarga(); if (!l.length) return;
+  const { exportarPlan } = await import('./excel.js');
+  const conteos = l.map(conAuto), skus = new Set(l.map(c => c.sku)), cat = new Map();
+  [...new Set(l.map(c => c.mes))].sort().forEach(m => (planDe(m)?.catalogo || []).forEach(c => { if (skus.has(c.sku)) cat.set(c.sku, c); }));
+  const buf = await exportarPlan({ mes: t, conteos, nomCampo: nomCampo(), catalogo: [...cat.values()], evaluar, kpi: kpis(conteos, S.aj.abc), abc: S.aj.abc });
+  saveAs(new Blob([buf]), `Inventarios_${f}.xlsx`);
+}
+
 async function exportarPlanXlsx(mes) {
   const { exportarPlan } = await import('./excel.js');
-  const plan = planDe(mes); const conteos = conteosDe(mes);
+  const plan = planDe(mes) || { catalogo: [] }; const conteos = conteosDe(mes);
   const buf = await exportarPlan({ mes, conteos: conteos.map(conAuto), nomCampo: nomCampo(), catalogo: plan.catalogo, evaluar, kpi: kpis(conteos.map(conAuto), S.aj.abc), abc: S.aj.abc });
   saveAs(new Blob([buf]), `Plan_Inventarios_${mes}.xlsx`);
 }
@@ -1566,7 +1770,7 @@ function panelAvisos(l0) {
   const l = l0.filter(Boolean); if (!l.length) return '';
   return `<details class="avisos" id="avisos" ${S.avisosAbiertos ? 'open' : ''}><summary>${IC('bell')} ${l.length} aviso${l.length > 1 ? 's' : ''}</summary>${l.map(a => `<div class="av"><div class="grow">${a.t}</div>${a.b ? `<div class="av-b">${a.b}</div>` : ''}</div>`).join('')}</details>`;
 }
-function bindAvisos() { const d = $('#avisos'); if (d) d.ontoggle = () => { S.avisosAbiertos = d.open; }; }
+function bindAvisos() { const k = $('#btnCambios'); if (k) k.onclick = () => verCambios(); const d = $('#avisos'); if (d) d.ontoggle = () => { S.avisosAbiertos = d.open; }; }
 // Lista de lo que no tiene existencias, por día (nota del plan) o de un solo día.
 async function verSinEx(mes, fecha = null) {
   const l = conteosDe(mes).filter(c => !fecha || c.fecha === fecha).map(c => ({ ...c, m: sinExDe(c) })).filter(c => c.m);
@@ -2123,7 +2327,7 @@ async function volcarAlPlan(cic) {
     rows.forEach(r => { const cp = caps.find(x => x.i === r.i && !x.extra); fis += cp ? num(cp.fisico) : 0; });
     caps.filter(x => x.extra && x.extra.sku === c.sku).forEach(x => fis += num(x.fisico));
     const obs = caps.filter(x => x.obs && (x.extra ? x.extra.sku === c.sku : rows.some(r => r.i === x.i))).map(x => x.obs).join(' | ');
-    const a = autoDe(c.sku);
+    const a = S.ex ? autoDe(c.sku) : autoDia(c.sku, c.fecha);
     const fr = c.fechaReal || today();
     const base = { ...c, obs: c.obs || obs };
     upd.push({ ...c, wms, alm: a.alm !== null ? a.alm : (c.alm ?? null), fisico: fis, fechaReal: fr, obs: notaRealizado(base, fr) });
@@ -2322,17 +2526,17 @@ async function zipTerminados(cics) {
 // =====================================================================
 function viewArchivos(v) {
   const A = S.aj, st = Store.status();
-  const f = (o) => o ? `<span style="color:var(--green)">${IC('check')} ${h(o.nombre)} · ${new Date(o.fecha).toLocaleString('es-MX', { dateStyle: 'short', timeStyle: 'short' })}${o.resumen ? ' · ' + h(o.resumen) : ''}</span>` : 'No cargado';
+  const f = (o) => o ? `<span style="color:var(--green)">${IC('check')} ${h(o.nombre)} · ${new Date(o.fecha).toLocaleString('es-MX', { dateStyle: 'short', timeStyle: 'short' })}${o.por ? ' · ' + h(o.por) : ''}${o.resumen ? ' · ' + h(o.resumen) : ''}</span>` : 'No cargado';
   v.innerHTML = `
   <div class="card"><h2>Archivos</h2>
-    <p class="hint">Se leen en tu navegador y se comparten comprimidos con tus otros equipos y con las cuentas autorizadas (en tu Firebase privado, no en GitHub). Basta con cargarlos en un equipo; los demás los reciben solos al sincronizar. Vuelve a cargarlos cuando cambien: el plan detecta productos nuevos solo.</p>
+    <p class="hint">Se leen en tu navegador y se comparten comprimidos con tus otros equipos y con las cuentas autorizadas (en tu Firebase privado, no en GitHub). Basta con cargarlos en un equipo; los demás los reciben solos al sincronizar. <b>El WMS, las existencias y el Kardex se quitan solos al terminar el día</b>; lo contado y el plan se conservan. Vuelve a cargarlos cuando cambien: el plan detecta productos nuevos solo.</p>
     <div class="tbl-wrap" style="max-height:none"><table class="t"><tbody>
       <tr><td><b>Inventario WMS</b><div class="hint" style="margin:0">Id QR, SKU, Descripción, Cantidad, Lote, Posición</div></td><td>${f(S.inv)}</td><td><input type="file" accept=".xlsx" data-k="inventario"></td></tr>
       <tr><td><b>Existencias base</b><div class="hint" style="margin:0">Columnas 1, 2 y 3 (SKU, Producto, Lote) + Existencia en almacén y Existencia OK</div></td><td>${f(S.ex)}${S.ex?.columnas ? `<div class="hint" style="margin:2px 0 0">Almacén: ${h(S.ex.columnas.almacen)} · OK: ${h(S.ex.columnas.ok)}</div>` : ''}</td><td><input type="file" accept=".xlsx" data-k="existencias"></td></tr>
       <tr><td><b>Kardex del mes pasado</b><div class="hint" style="margin:0">Hoja de salidas: Fecha Movimiento, Código, Piezas, tarimas. De aquí sale la rotación para generar el plan del mes.</div></td><td>${f(S.kar)}</td><td><input type="file" accept=".xlsx,.xlsm" data-k="kardex"></td></tr>
       <tr><td><b>Cargas y descargas del día</b><div class="hint" style="margin:0">Destino, Cantidad, SKU, Producto. Todo lo que venga aquí (cualquier color o cantidad) se marca en el plan de hoy como en movimiento. Se valida por SKU y por nombre de producto.</div></td><td>${f(S.mov)}</td><td><input type="file" accept=".xlsx,.xls" data-k="movimientos"></td></tr>
       <tr><td><b>Formato de cíclico</b><div class="hint" style="margin:0">Se usa para imprimir y descargar todos los cíclicos y conteos (solo se imprimen las columnas A a I). Si no subes uno, se usa el formato base.</div></td><td>${S.mach ? f(S.mach) : '<span class="muted">Formato base</span>'}${S.mach ? ` <button class="btn xs ghost" id="btnQuitarFmt">${IC('x')} Usar el formato base</button>` : ''}</td><td><input type="file" accept=".xlsx" data-k="machote"></td></tr>
-    </tbody></table></div><div id="fileMsg"></div></div>
+    </tbody></table></div><div id="fileMsg">${S._fileMsg || ''}</div></div>
 
   <div class="card"><h2>Tu logo</h2><p class="hint">Aparece arriba en la app y en las hojas impresas. Se sincroniza con tu celular.</p>
     <div class="row" style="align-items:center">${A.logo ? `<img src="${A.logo}" style="height:56px;max-width:220px;object-fit:contain;border:1px solid var(--line);border-radius:8px;padding:4px">` : `<span class="brandmark" style="border:1px solid var(--line);border-radius:10px;padding:6px 10px">${marca(44)}</span><span class="hint" style="margin:0">Se usa tu marca. Si subes otro logo, se muestra ese.</span>`}
@@ -2385,7 +2589,7 @@ function viewArchivos(v) {
     <div class="row"><button class="btn danger" id="btnFormatear">${IC('trash')} Formatear todo</button></div>
   </div>`;
 
-  $$('input[type=file][data-k]', v).forEach(inp => inp.onchange = () => cargarArchivo(inp.dataset.k, inp.files[0]));
+  $$('input[type=file][data-k]', v).forEach(inp => inp.onchange = () => { const f = inp.files[0]; inp.value = ''; cargarArchivo(inp.dataset.k, f); });   // vaciarlo deja volver a cargar un archivo con el mismo nombre
   $('#logoIn').onchange = (e) => cargarLogo(e.target.files[0]);
   $('#logoDel') && ($('#logoDel').onclick = () => Store.put('ajustes', { ...S.aj, id: 'main', logo: null }));
   $('#btnQuitarFmt') && ($('#btnQuitarFmt').onclick = async () => {
@@ -2414,6 +2618,7 @@ function viewArchivos(v) {
     a.contadores = $('#aCont').value.split(',').map(s => s.trim()).filter(Boolean);
     await Store.put('ajustes', a);
     loadAjustes(); aplicarCampoExistencia(); recomputeCatalogo(); pintarUsuario();
+    await guardarFoto();
     const nM = await refrescarMermaCiclicos();
     if (nM) toast(`${nM} cíclico(s) abiertos se ajustaron a la regla de merma.`, 4500);
     toast('Ajustes guardados.');
@@ -2441,13 +2646,14 @@ async function formatearTodo() {
 
 async function cargarArchivo(k, file) {
   if (!file) return;
-  const msg = $('#fileMsg');
+  const msg = $('#fileMsg'); S._fileMsg = '';
   msg.innerHTML = `<div class="msg info">Leyendo ${h(file.name)}…</div>`;
   try {
     if (!window.ExcelJS) throw new Error('No cargó la librería de Excel');
     const X = await import('./excel.js');
     const buf = await X.readFileAsArrayBuffer(file);
-    const meta = { nombre: file.name, fecha: Date.now() };
+    const antes = valoresHoy();
+    const meta = { nombre: file.name, fecha: Date.now(), por: S.aj.nombre || Store.status().user?.name || '' };
     if (k === 'inventario') {
       const rows = await X.readInventarioWorkbook(buf);
       S.inv = { ...meta, rows, resumen: `${rows.length} renglones` };
@@ -2455,7 +2661,7 @@ async function cargarArchivo(k, file) {
       aplicarCampoExistencia();
     } else if (k === 'existencias') {
       const r = await X.readExistenciasWorkbook(buf);
-      S.ex = { ...meta, lotes: r.lotes, columnas: r.columnas, hoja: r.hoja, resumen: `hoja "${r.hoja}" · ${Object.keys(r.lotes).length} lotes` };
+      S.ex = { ...meta, lotes: r.lotes, columnas: r.columnas, hoja: r.hoja, hastaDia: r.hastaDia, noCuadra: r.noCuadra, resumen: `hoja "${r.hoja}" · ${Object.keys(r.lotes).length} lotes${r.hastaDia ? ` · movimientos hasta el ${fDMA(r.hastaDia)}` : ''}` };
       aplicarCampoExistencia();
       await Store.setFile('existencias', S.ex);
     } else if (k === 'kardex') {
@@ -2478,11 +2684,17 @@ async function cargarArchivo(k, file) {
       await Store.setFile('machote', S.mach);
     }
     recomputeCatalogo();
+    const cam = DIARIOS.includes(k) && faltaHoy() ? juntarCambios(antes) : null;
+    await guardarFoto(cam && cam.nuevos.length ? JSON.stringify(cam.todo) : undefined);
+    if (k === 'kardex' && !S.inv && !S.ex && cam?.nuevos.length) await Store.put('archivos', { ...(Store.get('archivos', 'dia-' + today()) || { id: 'dia-' + today() }), cambios: JSON.stringify(cam.todo) });
     await anotarSinEx();
     render();
+    const mal = k === 'existencias' ? S.ex.noCuadra || [] : [];
     const plan = planDe(monthKey());
     const { nuevos } = nuevosVsPlan(plan, conteosDe(monthKey()));
-    $('#fileMsg').innerHTML = `<div class="msg ok">${h(file.name)} cargado.${nuevos.length ? ` <b>${nuevos.length} producto(s) nuevo(s)</b> no están en el plan del mes: <a href="#plan">revisar en Plan</a>.` : ''}</div>`;
+    $('#fileMsg').innerHTML = `<div class="msg ok">${h(file.name)} cargado.${k === 'existencias' ? ` ${h(S.ex.resumen)}.` : ''}${mal.length ? ` <b>Ojo:</b> en ${mal.length} producto(s) los lotes no suman lo mismo que TOTALES: ${mal.slice(0, 5).map(h).join(', ')}.` : ''}${nuevos.length ? ` <b>${nuevos.length} producto(s) nuevo(s)</b> no están en el plan del mes: <a href="#plan">revisar en Plan</a>.` : ''}</div>`;
+    S._fileMsg = $('#fileMsg')?.innerHTML || '';   // que no se borre si la pantalla se vuelve a pintar
+    if (cam?.nuevos.length) verCambios(file.name);
   } catch (e) {
     console.error(e);
     msg.innerHTML = `<div class="msg err">No pude leer ${h(file.name)}: ${h(e.message)}</div>`;
