@@ -111,11 +111,18 @@ export async function readExistenciasWorkbook(buffer) {
   const n = (x) => typeof x === 'number' ? x : (parseFloat(x) || 0);
   const str = (x) => (x === null || x === undefined) ? '' : String(x).trim();
   const lotes = {};
+  // Último día con entradas o salidas: sirve para saber de cuándo es el archivo.
+  const dias = hv.map((x, c) => c > 11 && typeof x === 'number' && x > 40000 && x < 60000 ? c : -1).filter(c => c >= 0);
+  let ultimo = 0; const noCuadra = [];
   let producto = null, buf = [];
   for (let i = headerIdx + 1; i < rows.length; i++) {
     const v = rows[i]; if (!v) continue;
     const sku = str(v[0]), prod = str(v[1]), lote = str(v[2]);
     if (lote.toUpperCase() === 'TOTALES') {
+      if (sku) {
+        for (const c of dias) if (hv[c] > ultimo && n(v[c])) ultimo = hv[c];
+        if (typeof v[cAlm] === 'number' && Math.abs(buf.reduce((s, x) => s + x.a, 0) - v[cAlm]) > 0.01) noCuadra.push(sku);
+      }
       if (sku) buf.forEach(x => { (lotes[x.l] = lotes[x.l] || []).push({ sku, producto: producto || prod, almacen: x.a, ok: x.o, rech: x.r }); });
       buf = []; producto = null; continue;
     }
@@ -123,7 +130,7 @@ export async function readExistenciasWorkbook(buffer) {
     if (prod && !sku && !lote && !producto) producto = prod;
   }
   const L = (c) => c !== null ? `${hv[c]} (col. ${c + 1})` : '—';
-  return { lotes, hoja, columnas: { almacen: L(cAlm), ok: L(cOk), rechazado: L(cRech) } };
+  return { lotes, hoja, noCuadra, hastaDia: ultimo ? new Date(Math.round((ultimo - 25569) * 864e5)).toISOString().slice(0, 10) : null, columnas: { almacen: L(cAlm), ok: L(cOk), rechazado: L(cRech) } };
 }
 
 // Lee un plan mensual ya hecho (formato "Programa de Conteos": Día, Fecha, Sem., Código,
