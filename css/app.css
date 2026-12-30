@@ -674,3 +674,8 @@ button.dchip{cursor:pointer;font-family:inherit}
 .rmp{display:grid;grid-template-columns:1fr 1fr;gap:10px;align-items:center;padding:10px 0;border-top:1px solid var(--line)}
 .rmp select{width:100%;min-width:0}
 @media(max-width:760px){.rmp{grid-template-columns:1fr}}
+
+/* Descargas */
+.desc-dias{display:flex;flex-wrap:wrap;gap:6px}
+.desc-dias small{font-weight:500;opacity:.75}
+@media (max-width:760px){.desc-seg{display:grid;grid-template-columns:1fr 1fr}}
