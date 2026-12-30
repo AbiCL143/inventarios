@@ -44,3 +44,6 @@ o súbela a GitHub Pages siguiendo [GUIA-GITHUB.md](GUIA-GITHUB.md).
 
 ## Privacidad
 El repositorio contiene solo el programa. Los inventarios, existencias y plantillas se cargan en cada dispositivo y nunca forman parte del código.
+
+## Versión
+V.47.
